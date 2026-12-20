@@ -29,6 +29,13 @@ const messageSchema = z.object({
 });
 const appointmentStatusSchema = z.object({
   status: z.enum(['accepted', 'rejected']),
+  meetLink: z
+    .string()
+    .trim()
+    .max(500)
+    .regex(/^https?:\/\/\S+$/i, 'Lien de visioconférence invalide.')
+    .optional()
+    .nullable(),
 });
 
 mentorRouter.use(authenticateMentor);
@@ -198,7 +205,7 @@ mentorRouter.delete('/availability/:availabilityId', asyncHandler(async (request
 
 mentorRouter.get('/appointments', asyncHandler(async (request, response) => {
   const { data, error } = await request.supabase.from('appointments')
-    .select('id, incube_id, date_time, status, incube_message')
+    .select('id, incube_id, date_time, status, incube_message, agenda_notes, meet_link, mentor_notes, created_at')
     .eq('mentor_id', request.mentor.id)
     .order('date_time', { ascending: true });
   throwIfError(error);
@@ -213,6 +220,7 @@ mentorRouter.patch('/appointments/:appointmentId', asyncHandler(async (request, 
   const { data, error } = await request.supabase.rpc('update_mentor_appointment', {
     p_appointment_id: appointmentId,
     p_status: parsed.data.status,
+    p_meeting_url: parsed.data.meetLink ?? null,
   });
   throwIfError(error);
   response.json({ rendezVous: data });

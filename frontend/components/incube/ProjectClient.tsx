@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { buildStorageFileName } from "@/lib/utils";
+import { DELIVERABLE_STATUS } from "@/lib/constants";
 import { UploadCloud, FileText, CheckCircle, Clock, MessageSquare, AlertCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-type Project = { id: string; title: string; description: string; status: string };
-type Deliverable = { id: string; file_url: string; status: string; feedback_mentor: string | null; created_at: string };
+type Project = { id: string; title: string; description: string | null; status: string | null };
+type Deliverable = { id: string; file_url: string; status: string | null; feedback_mentor: string | null; created_at: string | null };
 
 export default function ProjectClient({ project, initialDeliverables }: { project: Project | null, initialDeliverables: Deliverable[] }) {
   const router = useRouter();
@@ -27,9 +29,8 @@ export default function ProjectClient({ project, initialDeliverables }: { projec
     setErrorMsg("");
 
     try {
-      // 1. Générer un nom unique pour le fichier
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+      // 1. Générer un nom sûr et unique pour le fichier
+      const fileName = buildStorageFileName(file.name);
       const filePath = `${project.id}/${fileName}`;
 
       // 2. Upload dans Supabase Storage (Bucket 'deliverables')
@@ -48,7 +49,7 @@ export default function ProjectClient({ project, initialDeliverables }: { projec
       const { error: dbError } = await supabase.from('deliverables').insert({
         project_id: project.id,
         file_url: publicUrlData.publicUrl,
-        status: 'en_attente',
+        status: DELIVERABLE_STATUS.EN_ATTENTE,
         feedback_mentor: null
       });
 
@@ -58,7 +59,7 @@ export default function ProjectClient({ project, initialDeliverables }: { projec
       setFile(null);
       router.refresh();
       
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Erreur d'upload:", error);
       setErrorMsg("Une erreur est survenue lors de l'envoi du document. Vérifiez que le bucket 'deliverables' existe bien sur Supabase.");
     } finally {
@@ -71,7 +72,7 @@ export default function ProjectClient({ project, initialDeliverables }: { projec
       <div className="bg-white p-8 rounded-2xl border border-[#e7edf3] text-center">
         <AlertCircle size={40} className="mx-auto text-[#758396] mb-4" />
         <h2 className="text-xl font-bold text-[#081e2c]">Aucun projet actif</h2>
-        <p className="text-[#758396] mt-2">Vous n'avez pas encore de projet assigné à votre profil.</p>
+        <p className="text-[#758396] mt-2">Vous n’avez pas encore de projet assigné à votre profil.</p>
       </div>
     );
   }
@@ -151,11 +152,11 @@ export default function ProjectClient({ project, initialDeliverables }: { projec
                           >
                             {doc.file_url.split('/').pop()?.replace(/^\d+_/, '') || "Document PDF"}
                           </a>
-                          <p className="text-xs font-medium text-[#758396]">{new Date(doc.created_at).toLocaleDateString('fr-FR')}</p>
+                          <p className="text-xs font-medium text-[#758396]">{doc.created_at ? new Date(doc.created_at).toLocaleDateString('fr-FR') : "—"}</p>
                         </div>
                       </div>
                       
-                      {doc.status === 'validé' ? (
+                      {doc.status === DELIVERABLE_STATUS.VALIDE ? (
                         <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2 py-1 rounded">
                           <CheckCircle size={12} /> Validé
                         </span>

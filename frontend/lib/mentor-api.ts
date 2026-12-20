@@ -30,6 +30,9 @@ export type Appointment = {
   date_time: string;
   status: "pending" | "accepted" | "rejected" | "cancelled" | string;
   incube_message?: string | null;
+  agenda_notes?: string | null;
+  meet_link?: string | null;
+  mentor_notes?: string | null;
 };
 
 export type Availability = {

@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase/server";
 import { connection } from "next/server";
 import InvoiceManagerClient, { 
   InvoiceWithEntreprise, 
@@ -9,6 +9,7 @@ export const instant = false;
 
 export default async function AdminEntreprisesPage() {
   await connection();
+  const supabase = await createClient();
 
   // 1. Récupération parallèle des devis et des profils entreprises
   const [invoicesRes, entreprisesRes] = await Promise.all([
@@ -35,11 +36,11 @@ export default async function AdminEntreprisesPage() {
   });
 
   return (
-    <div className="space-y-8 pb-10">
+    <div className="space-y-8 pb-10 page-enter">
       <div>
         <h1 className="text-3xl font-bold text-[#081e2c] mb-2">Gestion Entreprises & Facturation</h1>
         <p className="text-[#758396] text-sm font-medium">
-          Émettez des devis pour les entreprises clientes, suivez les signatures et gérez l'encaissement des prestations numériques.
+          Émettez des devis pour les entreprises clientes, suivez les signatures et gérez l’encaissement des prestations numériques.
         </p>
       </div>
 

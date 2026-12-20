@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { PlayCircle, CheckCircle, FileText, ChevronLeft, Award } from "lucide-react";
+import { PlayCircle, CheckCircle, FileText, ChevronLeft, Award, ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-type Formation = { id: string; title: string; type: string; file_url: string };
-type Progression = { formation_id: string; is_completed: boolean; score_quiz: number };
+type Formation = { id: string; title: string; type: string; file_url: string | null };
+type Progression = { formation_id: string | null; is_completed: boolean | null; score_quiz: number | null };
 
 export default function FormationsClient({ 
   initialFormations, 
@@ -68,7 +68,7 @@ export default function FormationsClient({
 
           <div className="p-8">
             <h1 className="text-2xl font-bold text-[#081e2c] mb-2">{activeVideo.title}</h1>
-            <p className="text-[#758396] mb-8">Visionnez l'intégralité du module avant de valider vos acquis.</p>
+            <p className="text-[#758396] mb-8">Visionnez l’intégralité du module avant de valider vos acquis.</p>
 
             {!showQuiz ? (
               <button onClick={() => setShowQuiz(true)} className="bg-[#081e2c] hover:bg-[#172538] text-white px-6 py-3 rounded-xl font-semibold transition-colors flex items-center gap-2">
@@ -84,7 +84,7 @@ export default function FormationsClient({
                 <button 
                   onClick={markAsCompleted} 
                   disabled={isUpdating}
-                  className="bg-[#087f71] hover:bg-[#066459] text-white px-6 py-3 rounded-xl font-semibold transition-colors flex items-center gap-2 disabled:opacity-50"
+                  className="bg-[#087f71] hover:bg-[#066459] text-white px-6 py-3 rounded-xl font-semibold transition-all duration-200 active:scale-[0.98] flex items-center gap-2 disabled:opacity-50 disabled:active:scale-100"
                 >
                   {isUpdating ? "Validation en cours..." : "Oui, terminer ce module"} <CheckCircle size={18} />
                 </button>
@@ -101,7 +101,7 @@ export default function FormationsClient({
     <div className="space-y-6 pb-10">
       <div>
         <h1 className="text-3xl font-bold text-[#081e2c] mb-2">Vos Formations</h1>
-        <p className="text-[#758396] text-sm font-medium">Consultez les ressources et validez vos modules d'incubation.</p>
+        <p className="text-[#758396] text-sm font-medium">Consultez les ressources et validez vos modules d’incubation.</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -113,7 +113,7 @@ export default function FormationsClient({
           const completed = isCompleted(formation.id);
           
           return (
-            <div key={formation.id} className="bg-white rounded-2xl border border-[#e7edf3] shadow-sm overflow-hidden flex flex-col group hover:border-[#087f71] transition-all cursor-pointer" onClick={() => setActiveVideo(formation)}>
+            <div key={formation.id} className="bg-white rounded-2xl border border-[#e7edf3] shadow-sm overflow-hidden flex flex-col group hover:border-[#087f71] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 cursor-pointer" onClick={() => setActiveVideo(formation)}>
               {/* Image de couverture factice */}
               <div className="h-40 bg-[#f4f6fb] flex items-center justify-center relative">
                 {formation.type === 'video' ? <PlayCircle size={40} className="text-[#758396] group-hover:text-[#087f71] transition-colors" /> : <FileText size={40} className="text-[#758396] group-hover:text-[#087f71] transition-colors" />}
@@ -125,12 +125,15 @@ export default function FormationsClient({
               </div>
               <div className="p-5 flex-1 flex flex-col justify-between">
                 <div>
-                  <div className="text-[10px] font-bold text-[#087f71] uppercase tracking-wider mb-2">Module d'incubation</div>
+                  <div className="text-[10px] font-bold text-[#087f71] uppercase tracking-wider mb-2">Module d’incubation</div>
                   <h3 className="text-lg font-bold text-[#081e2c] leading-tight mb-2 group-hover:text-[#087f71] transition-colors">{formation.title}</h3>
                 </div>
                 <div className="mt-4 pt-4 border-t border-[#e7edf3] text-xs font-semibold text-[#758396] flex items-center justify-between">
                   <span>Format {formation.type}</span>
-                  <span className="text-[#081e2c]">Ouvrir le cours →</span>
+                  <span className="inline-flex items-center gap-1 text-[#081e2c] group-hover:text-[#087f71] transition-colors">
+                    Ouvrir le cours
+                    <ArrowRight size={14} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+                  </span>
                 </div>
               </div>
             </div>

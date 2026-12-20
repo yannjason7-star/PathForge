@@ -2,10 +2,12 @@
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
+import { getErrorMessage } from "@/lib/errors";
 import { Send, AlertCircle, MessageSquare, CheckCheck } from "lucide-react";
+import { useToast } from "@/components/ui/ToastProvider";
 
-type Mentor = { id: string; first_name: string; last_name: string; email: string };
-type Message = { id: string; sender_id: string; receiver_id: string; content: string; created_at: string; is_read?: boolean };
+type Mentor = { id: string; first_name: string | null; last_name: string | null; email: string | null };
+type Message = { id: string; sender_id: string | null; receiver_id: string | null; content: string; created_at: string | null; is_read?: boolean | null; read_at?: string | null };
 export default function MessagerieClient({ 
   mentor, 
   initialMessages, 
@@ -19,6 +21,7 @@ export default function MessagerieClient({
   const [newMessage, setNewMessage] = useState("");
   const [isSending, setIsSending] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const toast = useToast();
 
   // Auto-scroll vers le bas quand un message est ajouté
   const scrollToBottom = () => {
@@ -88,8 +91,8 @@ export default function MessagerieClient({
 if (error) throw error;
       // Le temps réel Supabase insère directement le vrai message sans doublon
     } catch (error) {
-     console.error("Détail réel erreur message:", (error as any)?.message || JSON.stringify(error));
-      alert("Impossible d'envoyer le message.");
+      console.error("Détail réel erreur message:", getErrorMessage(error));
+      toast.error("Impossible d’envoyer le message.");
       setNewMessage(messageContent); // Remet le texte en cas d'erreur
     } finally {
       setIsSending(false);
@@ -101,7 +104,7 @@ if (error) throw error;
       <div className="bg-white p-8 rounded-2xl border border-[#e7edf3] text-center mt-6 shadow-sm">
         <AlertCircle size={40} className="mx-auto text-[#758396] mb-4" />
         <h2 className="text-xl font-bold text-[#081e2c]">Aucun mentor assigné</h2>
-        <p className="text-[#758396] mt-2 font-medium">La messagerie sera activée dès qu'un mentor vous sera attribué.</p>
+        <p className="text-[#758396] mt-2 font-medium">La messagerie sera activée dès qu’un mentor vous sera attribué.</p>
       </div>
     );
   }
@@ -111,11 +114,13 @@ if (error) throw error;
       {/* En-tête du Chat */}
       <div className="px-6 py-4 border-b border-[#e7edf3] bg-[#f4f6fb] flex items-center gap-4">
         <div className="w-10 h-10 rounded-full bg-[#081e2c] flex items-center justify-center text-white font-bold text-sm relative">
-          {mentor.first_name.charAt(0)}{mentor.last_name.charAt(0)}
+          {mentor.first_name?.charAt(0) || "?"}{mentor.last_name?.charAt(0) || ""}
           <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-[#f4f6fb] rounded-full"></span>
         </div>
         <div>
-          <h2 className="text-sm font-bold text-[#081e2c]">{mentor.first_name} {mentor.last_name}</h2>
+          <h2 className="text-sm font-bold text-[#081e2c]">
+            {[mentor.first_name, mentor.last_name].filter(Boolean).join(" ") || "Mentor"}
+          </h2>
           <p className="text-xs text-[#087f71] font-semibold">Mentor assigné</p>
         </div>
       </div>
@@ -131,7 +136,9 @@ if (error) throw error;
         ) : (
           messages.map((msg) => {
             const isMe = msg.sender_id === incubeId;
-            const time = new Date(msg.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            const time = msg.created_at
+              ? new Date(msg.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+              : "";
 
             return (
               <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>

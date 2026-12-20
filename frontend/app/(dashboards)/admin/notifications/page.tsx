@@ -1,15 +1,16 @@
-import { supabase } from "@/lib/supabase";
 import { connection } from "next/server";
 import AdminNotificationsClient, { 
   AdminNotification, 
   TargetProfile 
 } from "@/components/admin/AdminNotificationsClient";
+import { requireUser } from "@/lib/auth/server";
 
 export const instant = false;
-const currentAdminId = "a0000000-0000-0000-0000-000000000000";
 
 export default async function AdminNotificationsPage() {
   await connection();
+  const { supabase, user } = await requireUser();
+  const currentAdminId = user.id;
 
   const [notifsRes, profilesRes] = await Promise.all([
     supabase
@@ -27,11 +28,11 @@ export default async function AdminNotificationsPage() {
   const profiles = (profilesRes.data as TargetProfile[]) || [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 page-enter">
       <div>
-        <h1 className="text-3xl font-bold text-[#081e2c] mb-1">Centre d'Alertes & Diffusion</h1>
+        <h1 className="text-3xl font-bold text-[#081e2c] mb-1">Centre d’Alertes & Diffusion</h1>
         <p className="text-[#758396] text-sm font-medium">
-          Consultez les alertes de supervision et diffusez des annonces officielles ciblées sur l'ensemble de la plateforme.
+          Consultez les alertes de supervision et diffusez des annonces officielles ciblées sur l’ensemble de la plateforme.
         </p>
       </div>
 

@@ -1,12 +1,14 @@
-import { supabase } from "@/lib/supabase";
 import { connection } from "next/server";
+import type { Database } from "@/lib/database.types";
 import MessagerieClient from "@/components/incube/MessagerieClient";
+import { requireUser } from "@/lib/auth/server";
 
 export const instant = false;
-const currentUserId = "7bf38fa8-6f54-4d2e-9d2f-12553280e8c8";
 
 export default async function MessageriePage() {
   await connection();
+  const { supabase, user } = await requireUser();
+  const currentUserId = user.id;
 
   // 1. Identifier le mentor assigné à l'incubé via son projet
   const { data: project } = await supabase
@@ -15,8 +17,13 @@ export default async function MessageriePage() {
     .eq("incube_id", currentUserId)
     .single();
 
-  let mentor = null;
-  let messages = [];
+  let mentor: {
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    email: string | null;
+  } | null = null;
+  let messages: Database["public"]["Tables"]["messages"]["Row"][] = [];
 
   if (project?.mentor_id) {
     // 2. Récupérer le profil du mentor
@@ -39,7 +46,7 @@ export default async function MessageriePage() {
   }
 
   return (
-    <div>
+    <div className="page-enter">
       <div className="mb-6">
         <h1 className="text-3xl font-bold text-[#081e2c] mb-2">Messagerie</h1>
         <p className="text-[#758396] text-sm font-medium">Échangez en direct avec votre mentor référent.</p>

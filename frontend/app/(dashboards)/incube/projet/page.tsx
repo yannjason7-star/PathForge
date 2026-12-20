@@ -1,12 +1,14 @@
-import { supabase } from "@/lib/supabase";
 import { connection } from "next/server";
+import type { Database } from "@/lib/database.types";
 import ProjectClient from "@/components/incube/ProjectClient";
+import { requireUser } from "@/lib/auth/server";
 
 export const instant = false;
-const currentUserId = "7bf38fa8-6f54-4d2e-9d2f-12553280e8c8";
 
 export default async function ProjectPage() {
   await connection();
+  const { supabase, user } = await requireUser();
+  const currentUserId = user.id;
 
   // 1. Récupération du projet de l'incubé
   const { data: project } = await supabase
@@ -15,7 +17,7 @@ export default async function ProjectPage() {
     .eq("incube_id", currentUserId)
     .single();
 
-  let deliverables = [];
+  let deliverables: Database["public"]["Tables"]["deliverables"]["Row"][] = [];
 
   // 2. Si un projet existe, on récupère son historique de livrables
   if (project?.id) {
@@ -29,9 +31,11 @@ export default async function ProjectPage() {
   }
 
   return (
-    <ProjectClient 
-      project={project} 
-      initialDeliverables={deliverables} 
-    />
+    <div className="page-enter">
+      <ProjectClient 
+        project={project} 
+        initialDeliverables={deliverables} 
+      />
+    </div>
   );
 }

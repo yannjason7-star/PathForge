@@ -1,18 +1,17 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { getErrorMessage } from "@/lib/errors";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/components/ui/ToastProvider";
 import { 
   Bell, 
   Send, 
   CheckCheck, 
   Trash2, 
-  Clock, 
   Megaphone, 
-  Users, 
   ShieldCheck, 
-  Sparkles,
   Radio
 } from "lucide-react";
 
@@ -27,9 +26,9 @@ export type AdminNotification = {
 
 export type TargetProfile = {
   id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
   role: string;
 };
 
@@ -43,6 +42,7 @@ export default function AdminNotificationsClient({
   adminId: string;
 }) {
   const router = useRouter();
+  const toast = useToast();
   const [notifications, setNotifications] = useState<AdminNotification[]>(initialNotifications);
   const [activeTab, setActiveTab] = useState<"inbox" | "broadcast">("inbox");
 
@@ -55,12 +55,19 @@ export default function AdminNotificationsClient({
 
   // Temps réel sur les notifications admin
   useEffect(() => {
+    if (!adminId) return;
+
     const channel = supabase
-      .channel("admin-notif-hub")
+      .channel(`admin-notif-hub-${adminId}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${adminId}` },
-        (payload) => setNotifications((prev) => [payload.new as AdminNotification, ...prev])
+        (payload) => {
+          const inserted = payload.new as AdminNotification;
+          setNotifications((prev) =>
+            (prev.some((n) => n.id === inserted.id) ? prev : [inserted, ...prev])
+          );
+        }
       )
       .on(
         "postgres_changes",
@@ -68,6 +75,16 @@ export default function AdminNotificationsClient({
         (payload) => {
           const updated = payload.new as AdminNotification;
           setNotifications((prev) => prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n)));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "notifications", filter: `user_id=eq.${adminId}` },
+        (payload) => {
+          const removed = payload.old as Partial<AdminNotification>;
+          if (removed.id) {
+            setNotifications((prev) => prev.filter((n) => n.id !== removed.id));
+          }
         }
       )
       .subscribe();
@@ -81,14 +98,24 @@ export default function AdminNotificationsClient({
 
   const handleMarkAllRead = async () => {
     const now = new Date().toISOString();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read_at: now })));
-    await supabase.from("notifications").update({ read_at: now }).eq("user_id", adminId).is("read_at", null);
+    setNotifications((prev) => prev.map((n) => ({ ...n, read_at: n.read_at ?? now })));
+    const { error } = await supabase.rpc("mark_all_notifications_read");
+    if (error) {
+      toast.error("Erreur : " + getErrorMessage(error));
+    }
     router.refresh();
   };
 
   const handleDelete = async (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-    await supabase.from("notifications").delete().eq("id", id);
+    const { error } = await supabase
+      .from("notifications")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", adminId);
+    if (error) {
+      toast.error("Erreur : " + getErrorMessage(error));
+    }
     router.refresh();
   };
 
@@ -113,7 +140,7 @@ export default function AdminNotificationsClient({
       }
 
       if (targetUserIds.length === 0) {
-        alert("Aucun destinataire trouvé.");
+        toast.warning("Aucun destinataire trouvé pour cette diffusion.");
         setIsBroadcasting(false);
         return;
       }
@@ -129,13 +156,13 @@ export default function AdminNotificationsClient({
       const { error } = await supabase.from("notifications").insert(rowsToInsert);
       if (error) throw error;
 
-      alert(`Alerte diffusée avec succès à ${targetUserIds.length} utilisateur(s) !`);
+      toast.success(`Alerte diffusée avec succès à ${targetUserIds.length} utilisateur(s) !`);
       setBroadcastTitle("");
       setBroadcastBody("");
       setActiveTab("inbox");
       router.refresh();
-    } catch (err: any) {
-      alert("Erreur: " + err.message);
+    } catch (error: unknown) {
+      toast.error("Erreur : " + getErrorMessage(error));
     } finally {
       setIsBroadcasting(false);
     }
@@ -174,7 +201,7 @@ export default function AdminNotificationsClient({
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#758396]">
-              Flux d'événements plateforme
+              Flux d’événements plateforme
             </span>
             {unreadCount > 0 && (
               <button
@@ -256,16 +283,16 @@ export default function AdminNotificationsClient({
               Audience cible
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {[
+              {([
                 { id: "all", label: "Tous (Plateforme)" },
                 { id: "incubes", label: "Incubés seuls" },
                 { id: "mentors", label: "Mentors seuls" },
                 { id: "single", label: "Utilisateur précis" },
-              ].map((t) => (
+              ] as const).map((t) => (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setBroadcastTarget(t.id as any)}
+                  onClick={() => setBroadcastTarget(t.id)}
                   className={`p-2.5 rounded-xl border text-xs font-bold transition-all ${
                     broadcastTarget === t.id
                       ? "border-[#087f71] bg-[#e6f2f1] text-[#087f71]"
@@ -282,7 +309,7 @@ export default function AdminNotificationsClient({
           {broadcastTarget === "single" && (
             <div>
               <label className="block text-xs font-bold text-[#758396] uppercase tracking-wider mb-2">
-                Sélectionner l'utilisateur
+                Sélectionner l’utilisateur
               </label>
               <select
                 value={selectedUserId}
@@ -303,7 +330,7 @@ export default function AdminNotificationsClient({
           {/* Titre */}
           <div>
             <label className="block text-xs font-bold text-[#758396] uppercase tracking-wider mb-2">
-              Titre de l'alerte
+              Titre de l’alerte
             </label>
             <input
               type="text"

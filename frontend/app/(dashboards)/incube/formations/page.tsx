@@ -1,12 +1,13 @@
-import { supabase } from "@/lib/supabase";
 import { connection } from "next/server";
 import FormationsClient from "@/components/incube/FormationsClient";
+import { requireUser } from "@/lib/auth/server";
 
 export const instant = false;
-const currentUserId = "7bf38fa8-6f54-4d2e-9d2f-12553280e8c8";
 
 export default async function FormationsPage() {
   await connection();
+  const { supabase, user } = await requireUser();
+  const currentUserId = user.id;
 
   // On récupère toutes les formations et les progressions de l'utilisateur
   const [formationsRes, progressionsRes] = await Promise.all([
@@ -15,10 +16,12 @@ export default async function FormationsPage() {
   ]);
 
   return (
-    <FormationsClient 
-      initialFormations={formationsRes.data || []} 
-      initialProgressions={progressionsRes.data || []} 
-      userId={currentUserId}
-    />
+    <div className="page-enter">
+      <FormationsClient 
+        initialFormations={formationsRes.data || []} 
+        initialProgressions={progressionsRes.data || []} 
+        userId={currentUserId}
+      />
+    </div>
   );
 }

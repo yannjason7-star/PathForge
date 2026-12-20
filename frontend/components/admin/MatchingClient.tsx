@@ -2,43 +2,43 @@
 
 import { useState, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
+import { getErrorMessage } from "@/lib/errors";
 import { useRouter } from "next/navigation";
+import { useToast, useConfirm } from "@/components/ui/ToastProvider";
 import { 
   UserCheck, 
   Search, 
   AlertCircle, 
   CheckCircle2, 
-  UserPlus, 
   Users, 
   FolderKanban, 
-  X, 
-  ChevronRight,
+  X,
   UserX,
   Sparkles
 } from "lucide-react";
 
 export type MentorOption = {
   id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
 };
 
 export type IncubeInfo = {
   id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
 };
 
 export type ProjectWithRelations = {
   id: string;
   title: string;
-  description: string;
-  status: string;
-  incube_id: string;
+  description: string | null;
+  status: string | null;
+  incube_id: string | null;
   mentor_id: string | null;
-  created_at: string;
+  created_at: string | null;
   incube: IncubeInfo | null;
   mentor: MentorOption | null;
 };
@@ -51,6 +51,8 @@ export default function MatchingClient({
   mentorsList: MentorOption[];
 }) {
   const router = useRouter();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [projects, setProjects] = useState<ProjectWithRelations[]>(initialProjects);
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState<"all" | "unmatched" | "matched">("all");
@@ -107,9 +109,10 @@ export default function MatchingClient({
       setActiveProject(null);
       setSelectedMentorId("");
       router.refresh();
-    } catch (err: any) {
-      console.error("Erreur assignation mentor:", err);
-      alert(`Erreur: ${err?.message || "Impossible d'assigner le mentor"}`);
+      toast.success("Mentor assigné au projet avec succès.");
+    } catch (error: unknown) {
+      console.error("Erreur assignation mentor:", error);
+      toast.error(`Erreur : ${getErrorMessage(error, "Impossible d’assigner le mentor")}`);
     } finally {
       setIsUpdating(false);
     }
@@ -117,7 +120,13 @@ export default function MatchingClient({
 
   // 4. Action : Dissocier le mentor (délier le binôme)
   const handleUnassignMentor = async (project: ProjectWithRelations) => {
-    if (!confirm(`Retirer le mentor du projet "${project.title}" ?`)) return;
+    const confirmed = await confirm({
+      title: "Retirer le mentor ?",
+      description: `Le projet « ${project.title} » redeviendra orphelin et devra être rematché.`,
+      confirmLabel: "Retirer le mentor",
+      tone: "danger",
+    });
+    if (!confirmed) return;
 
     try {
       const { error } = await supabase
@@ -131,9 +140,10 @@ export default function MatchingClient({
         prev.map((p) => (p.id === project.id ? { ...p, mentor_id: null, mentor: null } : p))
       );
       router.refresh();
-    } catch (err: any) {
-      console.error("Erreur retrait mentor:", err);
-      alert(`Erreur: ${err?.message || "Action impossible"}`);
+      toast.info("Mentor retiré du projet.");
+    } catch (error: unknown) {
+      console.error("Erreur retrait mentor:", error);
+      toast.error(`Erreur : ${getErrorMessage(error)}`);
     }
   };
 
@@ -141,8 +151,8 @@ export default function MatchingClient({
     <div className="space-y-6">
 
       {/* 1. Métriques de matching */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Total Projets</p>
             <p className="text-2xl font-bold text-[#081e2c] mt-1">{stats.total}</p>
@@ -152,7 +162,7 @@ export default function MatchingClient({
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">À Assigner (Orphelins)</p>
             <p className="text-2xl font-bold text-orange-600 mt-1">{stats.unmatched}</p>
@@ -162,7 +172,7 @@ export default function MatchingClient({
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Binômes Actifs</p>
             <p className="text-2xl font-bold text-[#087f71] mt-1">{stats.matched}</p>
@@ -172,7 +182,7 @@ export default function MatchingClient({
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Mentors Disponibles</p>
             <p className="text-2xl font-bold text-[#081e2c] mt-1">{stats.availableMentors}</p>
@@ -196,15 +206,15 @@ export default function MatchingClient({
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          {[
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          {([
             { id: "all", label: "Tous" },
             { id: "unmatched", label: "Sans mentor" },
             { id: "matched", label: "Binômes actifs" },
-          ].map((f) => (
+          ] as const).map((f) => (
             <button
               key={f.id}
-              onClick={() => setFilter(f.id as any)}
+              onClick={() => setFilter(f.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all ${
                 filter === f.id
                   ? "bg-[#081e2c] text-white shadow-sm"
@@ -217,16 +227,100 @@ export default function MatchingClient({
         </div>
       </div>
 
-      {/* 3. Tableau de Matching */}
-      <div className="bg-white rounded-2xl border border-[#e7edf3] shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#f4f6fb] text-[#758396] uppercase text-[10px] font-bold tracking-wider border-b border-[#e7edf3]">
+      {/* 3. Matching (cartes mobile / tableau desktop) */}
+      <div className="overflow-hidden rounded-2xl border border-[#e7edf3] bg-white shadow-sm">
+        {/* Vue mobile : cartes empilées */}
+        <div className="divide-y divide-[#e7edf3] md:hidden">
+          {filteredProjects.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-[#758396]">
+              Aucun projet ne correspond à ces critères.
+            </p>
+          ) : (
+            filteredProjects.map((project) => {
+              const hasMentor = !!project.mentor;
+              return (
+                <article key={project.id} className="space-y-3 p-4">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-bold text-[#081e2c]">{project.title}</p>
+                      <span className="shrink-0 rounded bg-[#e7edf3] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#081e2c]">
+                        {project.status}
+                      </span>
+                    </div>
+                    {project.description ? (
+                      <p className="mt-1 line-clamp-2 text-xs text-[#758396]">{project.description}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#e7edf3] bg-[#f4f6fb] p-3 text-xs">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#758396]">Incubé</span>
+                      {project.incube ? (
+                        <>
+                          <span className="mt-0.5 block truncate font-bold text-[#081e2c]">
+                            {project.incube.first_name} {project.incube.last_name}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[#758396]">{project.incube.email}</span>
+                        </>
+                      ) : (
+                        <span className="mt-0.5 block italic text-[#758396]">Introuvable</span>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#758396]">Mentor</span>
+                      {hasMentor && project.mentor ? (
+                        <>
+                          <span className="mt-0.5 block truncate font-bold text-[#081e2c]">
+                            {project.mentor.first_name} {project.mentor.last_name}
+                          </span>
+                          <span className="mt-0.5 block truncate font-semibold text-[#087f71]">{project.mentor.email}</span>
+                        </>
+                      ) : (
+                        <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+                          <AlertCircle size={11} /> À assigner
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      onClick={() => {
+                        setActiveProject(project);
+                        setSelectedMentorId(project.mentor_id || "");
+                      }}
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold shadow-sm active:scale-[0.97] ${
+                        hasMentor
+                          ? "border border-[#e7edf3] bg-[#f4f6fb] text-[#081e2c]"
+                          : "bg-[#087f71] text-white"
+                      }`}
+                    >
+                      <UserCheck size={14} /> {hasMentor ? "Changer le mentor" : "Assigner un mentor"}
+                    </button>
+                    {hasMentor && (
+                      <button
+                        onClick={() => handleUnassignMentor(project)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-red-100 bg-red-50 px-3 text-xs font-bold text-red-600 active:scale-[0.97]"
+                      >
+                        <UserX size={14} /> Retirer
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        {/* Vue desktop : tableau scrollable */}
+        <div className="pf-scroll hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[840px] text-left text-sm">
+            <thead className="sticky top-0 z-10 border-b border-[#e7edf3] bg-[#f4f6fb] text-[10px] font-bold uppercase tracking-wider text-[#758396]">
               <tr>
-                <th className="px-6 py-4">Projet & Statut</th>
-                <th className="px-6 py-4">Incubé Porteur</th>
-                <th className="px-6 py-4">Mentor Référent</th>
-                <th className="px-6 py-4 text-right">Action Matching</th>
+                <th className="whitespace-nowrap px-6 py-4">Projet & Statut</th>
+                <th className="whitespace-nowrap px-6 py-4">Incubé Porteur</th>
+                <th className="whitespace-nowrap px-6 py-4">Mentor Référent</th>
+                <th className="whitespace-nowrap px-6 py-4 text-right">Action Matching</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e7edf3]">

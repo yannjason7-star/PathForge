@@ -1,53 +1,148 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { supabase } from "@/lib/supabase";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { 
-  Search, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
-  ShieldCheck, 
-  Users, 
-  UserCheck, 
-  Building2, 
-  Eye, 
-  X, 
-  Calendar, 
-  Mail, 
-  Fingerprint,
+import {
+  AlertCircle,
+  Ban,
+  Building2,
+  Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  RotateCcw
+  Clock,
+  Eye,
+  Fingerprint,
+  FolderKanban,
+  Loader2,
+  Mail,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Target,
+  UserCheck,
+  Users,
+  X,
+  XCircle,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
 type Profile = {
   id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
   role: string;
-  status: string;
-  created_at: string;
+  status: string | null;
+  created_at: string | null;
+  expertise: string | null;
+  years_experience: string | null;
+  company_name: string | null;
+  position: string | null;
+  bio: string | null;
 };
 
-export default function UserTableClient({ initialProfiles }: { initialProfiles: Profile[] }) {
+type ProjectDossier = {
+  id: string;
+  title: string;
+  description: string | null;
+  sector: string | null;
+  needs: string | null;
+  status: string | null;
+  incube_id: string | null;
+  mentor_id: string | null;
+  created_at: string | null;
+};
+
+type StatusFilter = "all" | "pending" | "active" | "rejected";
+
+const DATE_FORMATTER = new Intl.DateTimeFormat("fr-FR", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("fr-FR", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+
+const PROJECT_STATUS_LABELS: Record<string, string> = {
+  idee: "Idée",
+  en_dev: "En développement",
+  lance: "Lancé",
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  incube: "Incubé",
+  mentor: "Mentor",
+  entreprise: "Entreprise",
+  admin: "Admin",
+};
+
+const ROLE_BADGES: Record<string, string> = {
+  incube: "border-[#087f71]/20 bg-[#e6f2f1] text-[#087f71]",
+  mentor: "border-[#081e2c]/15 bg-[#f4f6fb] text-[#081e2c]",
+  entreprise: "border-[#c5a059]/30 bg-[#c5a059]/10 text-[#a8813c]",
+  admin: "border-[#081e2c]/20 bg-[#081e2c] text-white",
+};
+
+function formatDate(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : DATE_FORMATTER.format(date);
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : DATE_TIME_FORMATTER.format(date);
+}
+
+export default function UserTableClient({
+  initialProfiles,
+  initialProjects,
+}: {
+  initialProfiles: Profile[];
+  initialProjects: ProjectDossier[];
+}) {
   const router = useRouter();
   const [profiles, setProfiles] = useState<Profile[]>(initialProfiles);
-  
-  // États de filtrage
-  const [searchTerm, setSearchTerm] = useState("");
+  const [projects] = useState<ProjectDossier[]>(initialProjects);
+
+  // The KYC queue is the only actionable segment: land on it by default.
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("pending");
   const [roleFilter, setRoleFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-  
+  const [searchTerm, setSearchTerm] = useState("");
+
   // Modal KYC
   const [selectedProfile, setSelectedProfile] = useState<Profile | null>(null);
+  const [rejectMotif, setRejectMotif] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 7;
+
+  const projectsByIncube = useMemo(() => {
+    const map = new Map<string, ProjectDossier>();
+    projects.forEach((project) => {
+      if (project.incube_id) map.set(project.incube_id, project);
+    });
+    return map;
+  }, [projects]);
+
+  const selectedProject =
+    selectedProfile && selectedProfile.role === "incube"
+      ? projectsByIncube.get(selectedProfile.id) ?? null
+      : null;
+
 
   // 1. Calcul des statistiques d'en-tête
   const stats = useMemo(() => {
@@ -78,42 +173,83 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
     return filteredProfiles.slice(start, start + itemsPerPage);
   }, [filteredProfiles, currentPage]);
 
-  // 3. Action de mise à jour du statut
-  const handleUpdateStatus = async (id: string, newStatus: string) => {
+  // 3. Décision administrative (activation / rejet) + notification best-effort
+  async function handleUpdateStatus(
+    profile: Profile,
+    newStatus: "active" | "rejected",
+    motif?: string,
+  ) {
+    if (isProcessing) return;
     setIsProcessing(true);
+    setActionError("");
     try {
+      const supabase = createClient();
       const { error } = await supabase
         .from("profiles")
         .update({ status: newStatus })
-        .eq("id", id);
+        .eq("id", profile.id);
 
       if (error) throw error;
 
-      // Mise à jour optimiste locale
-      setProfiles((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, status: newStatus } : p))
-      );
-
-      // Si le profil examiné est celui modifié, mettre à jour la modal
-      if (selectedProfile && selectedProfile.id === id) {
-        setSelectedProfile({ ...selectedProfile, status: newStatus });
+      try {
+        const isActivation = newStatus === "active";
+        const cleanMotif = motif?.trim();
+        await supabase.from("notifications").insert({
+          user_id: profile.id,
+          kind: isActivation ? "account_activated" : "account_rejected",
+          title: isActivation ? "Compte activé" : "Dossier non retenu",
+          body: isActivation
+            ? "Votre dossier a été validé par l’équipe PathForge. Votre espace est désormais accessible."
+            : cleanMotif
+              ? `Votre dossier d’incubation n’a pas été retenu. Motif : ${cleanMotif}`
+              : "Votre dossier d’incubation n’a pas été retenu par l’équipe PathForge.",
+          entity_id: null,
+        });
+      } catch {
+        // Notifications are best-effort: the decision is already persisted.
       }
 
+      // Mise à jour optimiste locale
+      setProfiles((previous) =>
+        previous.map((item) =>
+          item.id === profile.id ? { ...item, status: newStatus } : item,
+        ),
+      );
+      setSelectedProfile((previous) =>
+        previous && previous.id === profile.id ? { ...previous, status: newStatus } : previous,
+      );
+      setRejectMotif("");
       router.refresh();
-    } catch (err: any) {
-      console.error("Erreur de mise à jour KYC:", err);
-      alert(`Erreur : ${err?.message || "Action impossible"}`);
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error
+          ? `Action impossible : ${error.message}`
+          : "Action impossible. Vérifiez vos droits puis réessayez.",
+      );
     } finally {
       setIsProcessing(false);
     }
-  };
+  }
+
+  function openProfile(profile: Profile) {
+    setActionError("");
+    setRejectMotif("");
+    setSelectedProfile(profile);
+  }
+
+  function closeProfile() {
+    if (isProcessing) return;
+    setActionError("");
+    setRejectMotif("");
+    setSelectedProfile(null);
+  }
 
   return (
     <div className="space-y-6">
 
       {/* 1. Métriques rapides de gestion */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Total Comptes</p>
             <p className="text-2xl font-bold text-[#081e2c] mt-1">{stats.total}</p>
@@ -123,17 +259,17 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Comptes KYC en attente</p>
-            <p className="text-2xl font-bold text-orange-600 mt-1">{stats.pending}</p>
+            <p className="text-2xl font-bold text-[#a8813c] mt-1">{stats.pending}</p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-[#c5a059]/12 text-[#a8813c] flex items-center justify-center">
             <Clock size={20} />
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Incubés Actifs</p>
             <p className="text-2xl font-bold text-[#087f71] mt-1">{stats.incubes}</p>
@@ -143,7 +279,7 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Mentors Actifs</p>
             <p className="text-2xl font-bold text-[#081e2c] mt-1">{stats.mentors}</p>
@@ -153,6 +289,36 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
           </div>
         </div>
       </div>
+
+      {/* 1b. File d'attente KYC */}
+      {stats.pending > 0 ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#c5a059]/30 bg-[#fdf7ee] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#c5a059]/15 text-[#a8813c]">
+              <FolderKanban size={17} aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-[13px] font-bold text-[#081e2c]">
+                {stats.pending} dossier{stats.pending > 1 ? "s" : ""} en attente de décision
+              </p>
+              <p className="text-[11.5px] leading-relaxed text-[#8a6a35]">
+                Inspectez le dossier de candidature avant d’activer ou de rejeter le compte.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter("pending");
+              setCurrentPage(1);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#081e2c] px-3.5 py-2 text-[12px] font-semibold text-white transition-all duration-100 hover:bg-[#0d2b3d] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40 disabled:opacity-60"
+          >
+            Examiner la file KYC
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
 
       {/* 2. Barre d'outils (Recherche & Filtres) */}
       <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm space-y-4">
@@ -196,14 +362,14 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
         </div>
 
         {/* Filtres par Statut */}
-        <div className="flex items-center gap-2 pt-2 border-t border-[#e7edf3] text-xs">
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#e7edf3] pt-2 text-xs">
           <span className="text-[#758396] font-bold uppercase tracking-wider text-[10px]">Statut :</span>
-          {[
+          {([
             { id: "all", label: "Tous" },
             { id: "pending", label: "En attente (KYC)" },
             { id: "active", label: "Actifs" },
             { id: "rejected", label: "Rejetés" },
-          ].map((s) => (
+          ] as const).map((s) => (
             <button
               key={s.id}
               onClick={() => { setStatusFilter(s.id); setCurrentPage(1); }}
@@ -219,17 +385,119 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
         </div>
       </div>
 
-      {/* 3. Table des Utilisateurs */}
-      <div className="bg-white rounded-2xl border border-[#e7edf3] shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#f4f6fb] text-[#758396] uppercase text-[10px] font-bold tracking-wider border-b border-[#e7edf3]">
+      {/* 3. Table des Utilisateurs (cartes sur mobile, tableau scrollable sur desktop) */}
+      <div className="overflow-hidden rounded-2xl border border-[#e7edf3] bg-white shadow-sm">
+        {/* Vue mobile : cartes empilées */}
+        <div className="divide-y divide-[#e7edf3] md:hidden">
+          {paginatedProfiles.length === 0 ? (
+            <p className="px-5 py-10 text-center text-sm text-[#758396]">
+              Aucun utilisateur ne correspond à ces critères.
+            </p>
+          ) : (
+            paginatedProfiles.map((p) => {
+              const initiales = `${p.first_name?.[0] || 'U'}${p.last_name?.[0] || ''}`.toUpperCase();
+              const isPending = p.status === 'pending';
+              const isActive = p.status === 'active';
+              const isRejected = p.status === 'rejected';
+              const dossier = projectsByIncube.get(p.id) ?? null;
+
+              return (
+                <article key={p.id} className={`space-y-3 p-4 ${isPending ? "bg-[#fdf7ee]/60" : ""}`}>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${isPending ? "bg-[#c5a059]" : "bg-[#081e2c]"}`}>
+                      {initiales}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 font-bold text-[#081e2c]">
+                        {p.first_name} {p.last_name}
+                        {isPending ? (
+                          <span className="inline-flex items-center rounded-full bg-[#c5a059]/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#a8813c]">
+                            À examiner
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="truncate text-xs text-[#758396]">{p.email}</p>
+                      {dossier ? <p className="truncate text-[11px] text-[#a6b2c1]">{dossier.title}</p> : null}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${
+                      ROLE_BADGES[p.role] ?? "border-[#e7edf3] bg-[#f4f6fb] text-[#758396]"
+                    }`}>
+                      {ROLE_LABELS[p.role] ?? p.role}
+                    </span>
+                    {isPending ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#c5a059]/15 px-2.5 py-1 text-[11px] font-bold text-[#a8813c]">
+                        <Clock size={12} aria-hidden="true" /> En attente
+                      </span>
+                    ) : isActive ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e6f2f1] px-2.5 py-1 text-[11px] font-bold text-[#087f71]">
+                        <CheckCircle2 size={12} aria-hidden="true" /> Actif
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#fdf1ee] px-2.5 py-1 text-[11px] font-bold text-[#9c4436]">
+                        <XCircle size={12} aria-hidden="true" /> {isRejected ? "Rejeté" : "Inactif"}
+                      </span>
+                    )}
+                    <span className="text-[11px] font-medium text-[#758396]">{formatDate(p.created_at)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openProfile(p)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#e7edf3] bg-white px-3 text-xs font-bold text-[#081e2c] active:scale-[0.97]"
+                    >
+                      <Eye size={15} aria-hidden="true" /> Dossier
+                    </button>
+                    {isPending && (
+                      <button
+                        type="button"
+                        onClick={() => void handleUpdateStatus(p, "active")}
+                        disabled={isProcessing}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#087f71] px-3 text-xs font-bold text-white shadow-sm active:scale-[0.97] disabled:opacity-50"
+                      >
+                        <CheckCircle2 size={14} aria-hidden="true" /> Activer
+                      </button>
+                    )}
+                    {isActive && p.role !== 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => openProfile(p)}
+                        disabled={isProcessing}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#e7edf3] px-3 text-xs font-bold text-[#9c4436] active:scale-[0.97] disabled:opacity-50"
+                      >
+                        <Ban size={14} aria-hidden="true" /> Suspendre
+                      </button>
+                    )}
+                    {isRejected && (
+                      <button
+                        type="button"
+                        onClick={() => void handleUpdateStatus(p, "active")}
+                        disabled={isProcessing}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#087f71]/30 px-3 text-xs font-bold text-[#087f71] active:scale-[0.97] disabled:opacity-50"
+                      >
+                        <RotateCcw size={14} aria-hidden="true" /> Réactiver
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        {/* Vue desktop : tableau scrollable horizontalement */}
+        <div className="pf-scroll hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[780px] text-left text-sm">
+            <thead className="sticky top-0 z-10 border-b border-[#e7edf3] bg-[#f4f6fb] text-[10px] font-bold uppercase tracking-wider text-[#758396]">
               <tr>
-                <th className="px-6 py-4">Utilisateur</th>
-                <th className="px-6 py-4">Rôle</th>
-                <th className="px-6 py-4">Statut</th>
-                <th className="px-6 py-4">Date Inscription</th>
-                <th className="px-6 py-4 text-right">Actions Décisives</th>
+                <th className="whitespace-nowrap px-6 py-4">Utilisateur</th>
+                <th className="whitespace-nowrap px-6 py-4">Rôle</th>
+                <th className="whitespace-nowrap px-6 py-4">Statut</th>
+                <th className="whitespace-nowrap px-6 py-4">Date Inscription</th>
+                <th className="whitespace-nowrap px-6 py-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e7edf3]">
@@ -244,106 +512,118 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
                   const initiales = `${p.first_name?.[0] || 'U'}${p.last_name?.[0] || ''}`.toUpperCase();
                   const isPending = p.status === 'pending';
                   const isActive = p.status === 'active';
+                  const isRejected = p.status === 'rejected';
+                  const dossier = projectsByIncube.get(p.id) ?? null;
 
                   return (
-                    <tr key={p.id} className="hover:bg-[#f4f6fb]/60 transition-colors">
+                    <tr
+                      key={p.id}
+                      className={`transition-colors ${
+                        isPending ? "bg-[#fdf7ee]/60 hover:bg-[#fdf7ee]" : "hover:bg-[#f4f6fb]/60"
+                      }`}
+                    >
                       {/* Utilisateur */}
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-[#081e2c] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+                          <div className={`w-10 h-10 rounded-full text-white flex items-center justify-center font-bold text-xs flex-shrink-0 ${isPending ? "bg-[#c5a059]" : "bg-[#081e2c]"}`}>
                             {initiales}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-bold text-[#081e2c] truncate">
+                            <p className="flex items-center gap-2 font-bold text-[#081e2c] truncate">
                               {p.first_name} {p.last_name}
+                              {isPending ? (
+                                <span className="inline-flex items-center rounded-full bg-[#c5a059]/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#a8813c]">
+                                  À examiner
+                                </span>
+                              ) : null}
                             </p>
-                            <p className="text-xs text-[#758396] truncate">{p.email}</p>
+                            <p className="text-xs text-[#758396] truncate">
+                              {p.email}
+                              {dossier ? <span className="text-[#a6b2c1]"> · {dossier.title}</span> : null}
+                            </p>
                           </div>
                         </div>
                       </td>
 
                       {/* Rôle */}
                       <td className="px-6 py-4">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${
-                          p.role === 'admin'
-                            ? 'bg-purple-50 text-purple-700 border border-purple-200'
-                            : p.role === 'mentor'
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                            : p.role === 'incube'
-                            ? 'bg-[#e6f2f1] text-[#087f71] border border-[#087f71]/20'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[10px] font-bold uppercase tracking-wider ${
+                          ROLE_BADGES[p.role] ?? "border-[#e7edf3] bg-[#f4f6fb] text-[#758396]"
                         }`}>
-                          {p.role}
+                          {ROLE_LABELS[p.role] ?? p.role}
                         </span>
                       </td>
 
                       {/* Statut */}
                       <td className="px-6 py-4">
                         {isPending ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-700">
-                            <Clock size={12} /> En attente
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#c5a059]/15 text-[#a8813c]">
+                            <Clock size={12} aria-hidden="true" /> En attente
                           </span>
                         ) : isActive ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
-                            <CheckCircle2 size={12} /> Actif
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#e6f2f1] text-[#087f71]">
+                            <CheckCircle2 size={12} aria-hidden="true" /> Actif
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700">
-                            <XCircle size={12} /> Rejeté
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#fdf1ee] text-[#9c4436]">
+                            <XCircle size={12} aria-hidden="true" /> {isRejected ? "Rejeté" : "Inactif"}
                           </span>
                         )}
                       </td>
 
                       {/* Date */}
                       <td className="px-6 py-4 text-xs font-medium text-[#758396]">
-                        {new Date(p.created_at).toLocaleDateString('fr-FR', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric'
-                        })}
+                        {formatDate(p.created_at)}
                       </td>
 
                       {/* Actions */}
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <button
-                            onClick={() => setSelectedProfile(p)}
-                            title="Voir la fiche KYC"
-                            className="p-2 text-[#758396] hover:text-[#081e2c] hover:bg-[#f4f6fb] rounded-lg transition-colors"
+                            type="button"
+                            onClick={() => openProfile(p)}
+                            title="Inspecter le dossier"
+                            aria-label="Inspecter le dossier"
+                            className="p-2 text-[#758396] hover:text-[#081e2c] hover:bg-white rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
                           >
-                            <Eye size={18} />
+                            <Eye size={18} aria-hidden="true" />
                           </button>
 
                           {isPending && (
                             <button
-                              onClick={() => handleUpdateStatus(p.id, 'active')}
+                              type="button"
+                              onClick={() => void handleUpdateStatus(p, "active")}
                               disabled={isProcessing}
-                              title="Valider immédiatement"
-                              className="px-3 py-1.5 bg-[#087f71] hover:bg-[#066459] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm disabled:opacity-50"
+                              title="Activer immédiatement"
+                              className="px-3 py-1.5 bg-[#087f71] hover:bg-[#066459] text-white text-xs font-bold rounded-lg transition-all duration-100 active:scale-[0.98] flex items-center gap-1 shadow-sm disabled:opacity-50"
                             >
-                              <CheckCircle2 size={14} /> Valider
+                              <CheckCircle2 size={14} aria-hidden="true" /> Activer
                             </button>
                           )}
 
                           {isActive && p.role !== 'admin' && (
                             <button
-                              onClick={() => handleUpdateStatus(p.id, 'rejected')}
+                              type="button"
+                              onClick={() => openProfile(p)}
                               disabled={isProcessing}
                               title="Suspendre ce compte"
-                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                              aria-label="Suspendre ce compte"
+                              className="p-2 text-[#9c4436] hover:bg-[#fdf1ee] rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
                             >
-                              <XCircle size={18} />
+                              <Ban size={17} aria-hidden="true" />
                             </button>
                           )}
 
-                          {p.status === 'rejected' && (
+                          {isRejected && (
                             <button
-                              onClick={() => handleUpdateStatus(p.id, 'active')}
+                              type="button"
+                              onClick={() => void handleUpdateStatus(p, "active")}
                               disabled={isProcessing}
                               title="Réactiver ce compte"
-                              className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:opacity-50"
+                              aria-label="Réactiver ce compte"
+                              className="p-2 text-[#087f71] hover:bg-[#e6f2f1] rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
                             >
-                              <RotateCcw size={18} />
+                              <RotateCcw size={17} aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -357,7 +637,7 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
         </div>
 
         {/* Pagination */}
-        <div className="p-4 border-t border-[#e7edf3] flex items-center justify-between text-xs text-[#758396] font-medium">
+        <div className="flex flex-col gap-3 border-t border-[#e7edf3] p-4 text-xs font-medium text-[#758396] sm:flex-row sm:items-center sm:justify-between">
           <p>
             Affichage de <span className="text-[#081e2c] font-bold">{paginatedProfiles.length}</span> sur <span className="text-[#081e2c] font-bold">{filteredProfiles.length}</span> utilisateur(s)
           </p>
@@ -384,127 +664,289 @@ export default function UserTableClient({ initialProfiles }: { initialProfiles: 
       {/* 4. MODAL / FICHE DÉTAILLÉE KYC */}
       {selectedProfile && (
         <div className="fixed inset-0 bg-[#081e2c]/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-[#e7edf3] overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kyc-dossier-title"
+            className="pf-scroll bg-white rounded-2xl max-h-[92vh] w-full max-w-2xl shadow-2xl border border-[#e7edf3] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
+          >
             
             {/* Header Modal */}
-            <div className="p-6 border-b border-[#e7edf3] flex items-center justify-between bg-[#f4f6fb]">
+            <div className="sticky top-0 z-10 p-6 border-b border-[#e7edf3] flex items-center justify-between gap-4 bg-white/95 backdrop-blur">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-full bg-[#081e2c] text-white flex items-center justify-center font-bold text-sm">
+                <div className={`w-12 h-12 rounded-full text-white flex items-center justify-center font-bold text-sm ${selectedProfile.status === 'pending' ? 'bg-[#c5a059]' : 'bg-[#081e2c]'}`}>
                   {`${selectedProfile.first_name?.[0] || 'U'}${selectedProfile.last_name?.[0] || ''}`.toUpperCase()}
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-[#081e2c]">
+                  <h3 id="kyc-dossier-title" className="text-lg font-bold text-[#081e2c]">
                     {selectedProfile.first_name} {selectedProfile.last_name}
                   </h3>
-                  <span className="px-2 py-0.5 rounded bg-[#e7edf3] text-[#081e2c] text-[10px] font-bold uppercase">
-                    Rôle : {selectedProfile.role}
-                  </span>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span className={`px-2 py-0.5 rounded-md border text-[9.5px] font-bold uppercase tracking-wider ${ROLE_BADGES[selectedProfile.role] ?? 'border-[#e7edf3] bg-[#f4f6fb] text-[#758396]'}`}>
+                      {ROLE_LABELS[selectedProfile.role] ?? selectedProfile.role}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-[#f4f6fb] text-[#758396] text-[9.5px] font-bold uppercase tracking-wider">
+                      {selectedProfile.status === 'pending' ? 'En attente' : selectedProfile.status === 'active' ? 'Actif' : selectedProfile.status === 'rejected' ? 'Rejeté' : 'Inactif'}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <button 
-                onClick={() => setSelectedProfile(null)}
-                className="text-[#758396] hover:text-[#081e2c] p-1.5 rounded-lg hover:bg-white transition-colors"
+              <button
+                type="button"
+                onClick={closeProfile}
+                aria-label="Fermer le dossier"
+                className="text-[#758396] hover:text-[#081e2c] p-1.5 rounded-lg hover:bg-[#f4f6fb] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
               >
-                <X size={20} />
+                <X size={20} aria-hidden="true" />
               </button>
             </div>
 
             {/* Corps Modal */}
             <div className="p-6 space-y-5">
               
+              {actionError ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-[#e7edf3] bg-[#fdf1ee] p-3.5 text-[12px] leading-relaxed text-[#9c4436]"
+                >
+                  <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{actionError}</span>
+                </div>
+              ) : null}
+
               {/* Alerte Statut */}
               {selectedProfile.status === 'pending' ? (
-                <div className="p-4 bg-orange-50 border border-orange-200 rounded-xl flex items-start gap-3">
-                  <Clock size={20} className="text-orange-600 flex-shrink-0 mt-0.5" />
+                <div className="p-4 bg-[#fdf7ee] border border-[#c5a059]/30 rounded-xl flex items-start gap-3">
+                  <Clock size={18} className="text-[#a8813c] flex-shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
-                    <p className="text-sm font-bold text-orange-900">Compte en attente de validation</p>
-                    <p className="text-xs text-orange-700 mt-0.5">
-                      Cet utilisateur est actuellement bloqué sur l'écran "Compte en cours d'analyse". Sa validation déverrouille l'accès à son cockpit.
+                    <p className="text-[13px] font-bold text-[#081e2c]">Dossier en attente de décision</p>
+                    <p className="text-[11.5px] leading-relaxed text-[#8a6a35] mt-0.5">
+                      L’utilisateur est bloqué sur l’écran « compte en cours d’analyse ». L’activation déverrouille immédiatement son cockpit.
                     </p>
                   </div>
                 </div>
               ) : selectedProfile.status === 'active' ? (
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-3">
-                  <CheckCircle2 size={20} className="text-emerald-600 flex-shrink-0" />
+                <div className="p-4 bg-[#f2f9f8] border border-[#087f71]/20 rounded-xl flex items-start gap-3">
+                  <CheckCircle2 size={18} className="text-[#087f71] flex-shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
-                    <p className="text-sm font-bold text-emerald-900">Compte actif et vérifié</p>
-                    <p className="text-xs text-emerald-700 mt-0.5">L'utilisateur accède normalement à la plateforme.</p>
+                    <p className="text-[13px] font-bold text-[#081e2c]">Compte actif et vérifié</p>
+                    <p className="text-[11.5px] leading-relaxed text-[#536579] mt-0.5">
+                      L’utilisateur accède normalement à son espace. Une suspension révoque son accès immédiatement.
+                    </p>
                   </div>
                 </div>
               ) : (
-                <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-center gap-3">
-                  <XCircle size={20} className="text-red-600 flex-shrink-0" />
+                <div className="p-4 bg-[#fdf1ee] border border-[#e7edf3] rounded-xl flex items-start gap-3">
+                  <Ban size={18} className="text-[#9c4436] flex-shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
-                    <p className="text-sm font-bold text-red-900">Compte rejeté ou suspendu</p>
-                    <p className="text-xs text-red-700 mt-0.5">L'accès de cet utilisateur a été révoqué.</p>
+                    <p className="text-[13px] font-bold text-[#081e2c]">Compte rejeté ou inactif</p>
+                    <p className="text-[11.5px] leading-relaxed text-[#9c4436] mt-0.5">
+                      L’accès de cet utilisateur est révoqué. Vous pouvez réactiver le compte si le dossier est finalement retenu.
+                    </p>
                   </div>
                 </div>
               )}
 
+              {/* Dossier de candidature */}
+              <section className="rounded-xl border border-[#e7edf3] bg-white p-4">
+                <h3 className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#758396]">
+                  <FolderKanban size={13} className="text-[#087f71]" aria-hidden="true" />
+                  Dossier de candidature
+                </h3>
+
+                {selectedProfile.role === 'incube' ? (
+                  selectedProject ? (
+                    <div className="mt-3 space-y-3.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#c5a059]/12 px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-[#a8813c]">
+                          <Target size={11} aria-hidden="true" />
+                          {selectedProject.sector || "Secteur non renseigné"}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#f4f6fb] px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-[#758396]">
+                          {PROJECT_STATUS_LABELS[selectedProject.status ?? ""] ?? selectedProject.status ?? "—"}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10.5px] text-[#758396]">
+                          <Calendar size={11} aria-hidden="true" />
+                          Déposé le {formatDate(selectedProject.created_at)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#758396]">Projet</p>
+                        <p className="mt-0.5 text-[15px] font-bold text-[#081e2c]">{selectedProject.title}</p>
+                      </div>
+
+                      <DossierField
+                        label="Pitch du projet"
+                        value={selectedProject.description}
+                        empty="Aucun pitch n’a été transmis."
+                      />
+                      <DossierField
+                        label="Besoins principaux"
+                        value={selectedProject.needs}
+                        empty="Aucun besoin n’a été précisé."
+                      />
+                    </div>
+                  ) : (
+                    <p className="mt-3 rounded-lg bg-[#f8fafc] p-3 text-[11.5px] text-[#758396]">
+                      Aucun projet n’est associé à ce compte incubé.
+                    </p>
+                  )
+                ) : (
+                  <div className="mt-3 space-y-3.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#f4f6fb] px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-[#081e2c]">
+                        <Building2 size={11} aria-hidden="true" />
+                        {selectedProfile.role === 'mentor' ? 'Mentor' : 'Entreprise'}
+                      </span>
+                      {selectedProfile.expertise ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#c5a059]/12 px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-[#a8813c]">
+                          {selectedProfile.expertise}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {selectedProfile.role === 'entreprise' ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <DossierField label="Entreprise" value={selectedProfile.company_name} empty="Non renseigné" />
+                        <DossierField label="Fonction" value={selectedProfile.position} empty="Non renseigné" />
+                      </div>
+                    ) : (
+                      <DossierField
+                        label="Expérience"
+                        value={selectedProfile.years_experience}
+                        empty="Non renseignée"
+                      />
+                    )}
+
+                    <DossierField
+                      label={selectedProfile.role === 'mentor' ? "Présentation" : "Objectifs de partenariat"}
+                      value={selectedProfile.bio}
+                      empty="Aucune présentation transmise."
+                    />
+                  </div>
+                )}
+              </section>
+
               {/* Détails techniques */}
               <div className="bg-[#f4f6fb] rounded-xl p-4 space-y-3 text-xs">
-                <div className="flex items-center justify-between py-1 border-b border-[#e7edf3]">
+                <div className="flex items-center justify-between gap-3 py-1 border-b border-[#e7edf3]">
                   <span className="text-[#758396] flex items-center gap-1.5 font-medium">
-                    <Mail size={14} /> Adresse Email
+                    <Mail size={14} aria-hidden="true" /> Adresse Email
                   </span>
-                  <span className="font-bold text-[#081e2c]">{selectedProfile.email}</span>
+                  <span className="font-bold text-[#081e2c] truncate max-w-[230px]">{selectedProfile.email ?? "—"}</span>
                 </div>
 
-                <div className="flex items-center justify-between py-1 border-b border-[#e7edf3]">
+                <div className="flex items-center justify-between gap-3 py-1 border-b border-[#e7edf3]">
                   <span className="text-[#758396] flex items-center gap-1.5 font-medium">
-                    <Calendar size={14} /> Date d'inscription
+                    <Calendar size={14} aria-hidden="true" /> Date d’inscription
                   </span>
-                  <span className="font-bold text-[#081e2c]">
-                    {new Date(selectedProfile.created_at).toLocaleString('fr-FR')}
-                  </span>
+                  <span className="font-bold text-[#081e2c]">{formatDateTime(selectedProfile.created_at)}</span>
                 </div>
 
-                <div className="flex items-center justify-between py-1">
+                <div className="flex items-center justify-between gap-3 py-1">
                   <span className="text-[#758396] flex items-center gap-1.5 font-medium">
-                    <Fingerprint size={14} /> Identifiant UUID
+                    <Fingerprint size={14} aria-hidden="true" /> Identifiant UUID
                   </span>
-                  <span className="font-mono text-[10px] text-[#758396] truncate max-w-[200px]">
+                  <span className="font-mono text-[10px] text-[#758396] truncate max-w-[230px]">
                     {selectedProfile.id}
                   </span>
                 </div>
               </div>
 
+              {selectedProfile.status !== 'rejected' && selectedProfile.role !== 'admin' ? (
+                <div>
+                  <label htmlFor="kyc-reject-motif" className="block text-xs font-semibold text-[#25364a]">
+                    Motif du rejet (optionnel)
+                  </label>
+                  <textarea
+                    id="kyc-reject-motif"
+                    value={rejectMotif}
+                    onChange={(event) => setRejectMotif(event.target.value)}
+                    maxLength={300}
+                    rows={2}
+                    disabled={isProcessing}
+                    placeholder="Ce motif est transmis au candidat dans sa notification."
+                    className="mt-1.5 w-full resize-y rounded-xl border border-[#dfe6ed] bg-white px-3.5 py-2.5 text-[12.5px] text-[#081e2c] outline-none transition-all duration-200 placeholder:text-[#a6b2c1] focus:border-[#087f71] focus:ring-2 focus:ring-[#087f71]/15 disabled:bg-[#f8fafc]"
+                  />
+                </div>
+              ) : null}
+
             </div>
 
             {/* Footer Modal : Actions */}
-            <div className="p-6 border-t border-[#e7edf3] bg-[#f4f6fb] flex items-center justify-end gap-3">
+            <div className="sticky bottom-0 z-10 flex flex-col-reverse gap-2 border-t border-[#e7edf3] bg-white/95 p-5 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
               <button
-                onClick={() => setSelectedProfile(null)}
-                className="px-4 py-2 border border-[#e7edf3] text-[#081e2c] text-xs font-bold rounded-xl hover:bg-white transition-colors"
+                type="button"
+                onClick={closeProfile}
+                disabled={isProcessing}
+                className="inline-flex items-center justify-center rounded-xl border border-[#e7edf3] px-4 py-2.5 text-xs font-bold text-[#081e2c] transition-colors hover:bg-[#f4f6fb] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
               >
                 Fermer
               </button>
 
-              {selectedProfile.status !== 'active' && (
-                <button
-                  onClick={() => handleUpdateStatus(selectedProfile.id, 'active')}
-                  disabled={isProcessing}
-                  className="px-5 py-2 bg-[#087f71] hover:bg-[#066459] text-white text-xs font-bold rounded-xl transition-colors shadow-sm flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <CheckCircle2 size={16} /> Activer le compte
-                </button>
-              )}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                {selectedProfile.status !== 'rejected' && selectedProfile.role !== 'admin' ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateStatus(selectedProfile, 'rejected', rejectMotif)}
+                    disabled={isProcessing}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#c5a059]/40 bg-white px-4 py-2.5 text-xs font-bold text-[#9c4436] transition-all duration-100 hover:bg-[#fdf1ee] active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
+                  >
+                    {isProcessing ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Ban size={14} aria-hidden="true" />
+                    )}
+                    Rejeter le dossier
+                  </button>
+                ) : null}
 
-              {selectedProfile.status === 'active' && selectedProfile.role !== 'admin' && (
-                <button
-                  onClick={() => handleUpdateStatus(selectedProfile.id, 'rejected')}
-                  disabled={isProcessing}
-                  className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition-colors shadow-sm flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <XCircle size={16} /> Suspendre l'accès
-                </button>
-              )}
+                {selectedProfile.status !== 'active' ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateStatus(selectedProfile, 'active')}
+                    disabled={isProcessing}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#087f71] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-all duration-100 hover:bg-[#076c60] hover:shadow-md active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087f71]/40"
+                  >
+                    {isProcessing ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 size={15} aria-hidden="true" />
+                    )}
+                    Activer le compte
+                  </button>
+                ) : null}
+              </div>
             </div>
 
           </div>
         </div>
       )}
 
+    </div>
+  );
+}
+
+function DossierField({
+  label,
+  value,
+  empty,
+}: {
+  label: string;
+  value: string | null;
+  empty: string;
+}) {
+  return (
+    <div>
+      <p className="text-[10px] font-bold uppercase tracking-wider text-[#758396]">{label}</p>
+      <p
+        className={`mt-0.5 text-[12.5px] leading-relaxed ${
+          value?.trim() ? "text-[#25364a]" : "text-[#a6b2c1]"
+        }`}
+      >
+        {value?.trim() ? value : empty}
+      </p>
     </div>
   );
 }

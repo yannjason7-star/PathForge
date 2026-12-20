@@ -22,7 +22,7 @@ export default function ChecklistWidget({ initialTasks }: { initialTasks: Task[]
   const progress = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-[#e7edf3] shadow-sm flex flex-col h-full">
+    <div className="pf-card flex h-full flex-col rounded-2xl border border-[#e7edf3] bg-white p-6 shadow-sm">
       <div className="flex justify-between items-end mb-6">
         <div>
           <h2 className="text-sm font-bold text-[#758396] uppercase tracking-wider mb-1">Checklist de la semaine</h2>

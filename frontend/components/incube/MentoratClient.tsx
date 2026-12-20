@@ -1,16 +1,18 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
+import { APPOINTMENT_STATUS } from "@/lib/constants";
+import { getErrorMessage } from "@/lib/errors";
 import { useRouter } from "next/navigation";
+import { useToast, useConfirm } from "@/components/ui/ToastProvider";
+import AddToCalendarButton from "@/components/calendar/AddToCalendarButton";
 import { 
   Calendar, 
   Clock, 
   Video, 
-  Hourglass, 
   CheckCircle2, 
   AlertCircle, 
-  CalendarPlus, 
   Sparkles, 
   Lock, 
   CalendarCheck,
@@ -23,49 +25,52 @@ import {
 
 export type Mentor = {
   id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
 };
 
 export type Appointment = {
   id: string;
   date_time: string;
-  status: string;
+  status: string | null;
   meet_link: string | null;
   agenda_notes: string | null;
   mentor_notes: string | null;
-  incube_id: string;
+  incube_id: string | null;
 };
 
 export type AvailabilityRow = {
   id: string;
   mentor_id: string;
-  day_of_week: number; // 1 = Lundi, 4 = Jeudi ...
+  day_of_week: number; // 0 = Dimanche, 1 = Lundi, 4 = Jeudi ...
   start_time: string;
   end_time: string;
+  time_zone: string;
   is_active: boolean;
 };
 
 export default function MentoratClient({
   mentor,
   initialAppointments,
-  allMentorAppointments,
+  initialBookedSlots,
   initialAvailabilities,
   incubeId,
 }: {
   mentor: Mentor | null;
   initialAppointments: Appointment[];
-  allMentorAppointments: Appointment[];
+  initialBookedSlots: string[];
   initialAvailabilities: AvailabilityRow[];
   incubeId: string;
 }) {
   const router = useRouter();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [appointments, setAppointments] = useState<Appointment[]>(initialAppointments);
-  const [allAppointments, setAllAppointments] = useState<Appointment[]>(allMentorAppointments);
-  const [availabilities, setAvailabilities] = useState<AvailabilityRow[]>(initialAvailabilities);
+  const [bookedSlots, setBookedSlots] = useState<string[]>(initialBookedSlots);
+  const availabilities = initialAvailabilities;
 
-  // Mode de réservation : "calendar" (créneaux Nelson) ou "custom" (proposer librement)
+  // Mode de réservation : "calendar" (créneaux récurrents du mentor) ou "custom" (proposer librement)
   const [bookingMode, setBookingMode] = useState<"calendar" | "custom">("calendar");
 
   // Navigation par semaine (0 = semaine actuelle, 1 = semaine prochaine, etc.)
@@ -80,24 +85,71 @@ export default function MentoratClient({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // 1. ÉCOUTE TEMPS RÉEL (RDV et Créneaux de Nelson)
+  const refreshBookedSlots = useCallback(async () => {
+    if (!mentor) return;
+    const { data, error } = await supabase.rpc("get_mentor_booked_slots", { p_mentor_id: mentor.id });
+    if (error || !data) return;
+    setBookedSlots(data.map((row) => row.date_time));
+  }, [mentor]);
+
+  // Synchronise les créneaux réservés lorsque le Server Component se rafraîchit.
+  const [lastInitialSlots, setLastInitialSlots] = useState(initialBookedSlots);
+  if (initialBookedSlots !== lastInitialSlots) {
+    setLastInitialSlots(initialBookedSlots);
+    setBookedSlots(initialBookedSlots);
+  }
+
+  // Filet de sécurité : les réservations des autres incubés ne sont pas
+  // diffusées par Realtime (RLS : chacun ne voit que ses propres lignes).
+  // On resynchronise donc les créneaux pris au focus et périodiquement.
+  useEffect(() => {
+    const handleRefresh = () => {
+      void refreshBookedSlots();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") handleRefresh();
+    };
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const timer = window.setInterval(handleRefresh, 30000);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(timer);
+    };
+  }, [refreshBookedSlots]);
+
+  // 1. ÉCOUTE TEMPS RÉEL (RDV et créneaux du mentor)
   useEffect(() => {
     if (!mentor) return;
 
     const channel = supabase
-      .channel("mentorat-sync")
+      .channel(`mentorat-sync-${mentor.id}-${incubeId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "appointments", filter: `mentor_id=eq.${mentor.id}` },
         (payload) => {
           if (payload.eventType === "INSERT") {
             const newApt = payload.new as Appointment;
-            setAllAppointments((prev) => [...prev, newApt]);
-            if (newApt.incube_id === incubeId) setAppointments((prev) => [newApt, ...prev]);
+            if (newApt.incube_id === incubeId) {
+              setAppointments((prev) => (prev.some((a) => a.id === newApt.id) ? prev : [newApt, ...prev]));
+            }
+            if (newApt.status === APPOINTMENT_STATUS.PENDING || newApt.status === APPOINTMENT_STATUS.ACCEPTED) {
+              setBookedSlots((prev) => (prev.includes(newApt.date_time) ? prev : [...prev, newApt.date_time]));
+            }
           } else if (payload.eventType === "UPDATE") {
             const updated = payload.new as Appointment;
-            setAllAppointments((prev) => prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)));
             setAppointments((prev) => prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)));
+            if (updated.status === APPOINTMENT_STATUS.PENDING || updated.status === APPOINTMENT_STATUS.ACCEPTED) {
+              setBookedSlots((prev) => (prev.includes(updated.date_time) ? prev : [...prev, updated.date_time]));
+            } else {
+              setBookedSlots((prev) => prev.filter((dt) => dt !== updated.date_time));
+            }
+          } else if (payload.eventType === "DELETE") {
+            const removed = payload.old as Partial<Appointment>;
+            if (removed.id) {
+              setAppointments((prev) => prev.filter((a) => a.id !== removed.id));
+            }
           }
         }
       )
@@ -115,8 +167,12 @@ export default function MentoratClient({
 
   // 2. RÈGLE : RDV ACTIF À VENIR (Bloque la réservation si actif)
   const activeUpcomingAppointment = useMemo(() => {
-    const now = new Date();
-    return appointments.find((apt) => !["annule", "cancelled", "rejected"].includes(apt.status) && new Date(apt.date_time) >= now);
+    const now = new Date().getTime();
+    return appointments.find(
+      (apt) =>
+        (apt.status === APPOINTMENT_STATUS.PENDING || apt.status === APPOINTMENT_STATUS.ACCEPTED) &&
+        new Date(apt.date_time).getTime() >= now,
+    );
   }, [appointments]);
 
   // 3. CALCUL DES JOURS DE LA SEMAINE VISIBLE
@@ -137,56 +193,86 @@ export default function MentoratClient({
     return days;
   }, [weekOffset]);
 
-  // 4. GÉNÉRATION DES BLOCS DE CRÉNEAUX POUR CHAQUE JOUR
+  // 4. GÉNÉRATION DES BLOCS DE CRÉNEAUX POUR CHAQUE JOUR (fuseau du mentor)
   const getDaySlots = (dayDate: Date) => {
-    const jsDay = dayDate.getDay(); // 1 = Lundi, 4 = Jeudi, etc.
+    const jsDay = dayDate.getDay(); // 0 = Dimanche, 1 = Lundi, 4 = Jeudi...
     const matchingAvails = availabilities.filter((av) => av.is_active && av.day_of_week === jsDay);
-
-    const slots: { time: string; iso: string; isBooked: boolean; isPast: boolean }[] = [];
     const now = new Date();
+    const slotsByIso = new Map<string, { time: string; iso: string; isBooked: boolean; isPast: boolean }>();
 
     matchingAvails.forEach((av) => {
-      const startH = parseInt(av.start_time.split(":")[0], 10);
-      const endH = parseInt(av.end_time.split(":")[0], 10);
+      const [startHStr, startMStr] = av.start_time.split(":");
+      const [endHStr, endMStr] = av.end_time.split(":");
+      const startTotal = (Number(startHStr) || 0) * 60 + (Number(startMStr) || 0);
+      const endTotal = (Number(endHStr) || 0) * 60 + (Number(endMStr) || 0);
+      const firstHour = Math.ceil(startTotal / 60);
+      const lastHourExclusive = Math.ceil(endTotal / 60);
+      const timeZone = av.time_zone || "Europe/Paris";
 
-      for (let h = startH; h < endH; h++) {
-        const slotDate = new Date(dayDate);
-        slotDate.setHours(h, 0, 0, 0);
-
+      for (let h = firstHour; h < lastHourExclusive; h++) {
+        const slotDate = zonedDateTimeToUtc(
+          dayDate.getFullYear(),
+          dayDate.getMonth(),
+          dayDate.getDate(),
+          h,
+          0,
+          timeZone,
+        );
         const iso = slotDate.toISOString();
+        if (slotsByIso.has(iso)) continue;
+
+        const slotMs = slotDate.getTime();
+        const isPast = slotMs <= now.getTime();
+        // Un créneau réservé (en attente ou confirmé) est verrouillé pour tous les incubés.
+        const isBooked = bookedSlots.some(
+          (booked) => Math.abs(new Date(booked).getTime() - slotMs) < 60 * 60 * 1000,
+        );
         const timeFormatted = `${h.toString().padStart(2, "0")}:00`;
-        const isPast = slotDate <= now;
-
-        // Vérifier si un RDV existe déjà sur cette heure
-        const isBooked = allAppointments.some((a) => {
-          if (a.status === "annule") return false;
-          return Math.abs(new Date(a.date_time).getTime() - slotDate.getTime()) < 50 * 60 * 1000;
-        });
-
-        slots.push({ time: timeFormatted, iso, isBooked, isPast });
+        slotsByIso.set(iso, { time: timeFormatted, iso, isBooked, isPast });
       }
     });
 
-    return slots;
+    return Array.from(slotsByIso.values()).sort((a, b) => a.iso.localeCompare(b.iso));
   };
 
   // 5. ENVOI DU RDV (Créneau ou Sur-mesure)
   const handleSubmitBooking = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mentor || !agendaNotes.trim()) return;
+    if (!mentor) return;
 
-    let finalIso = selectedIso;
+    const trimmedNotes = agendaNotes.trim();
+    if (!trimmedNotes) {
+      setErrorMsg("L’ordre du jour de la session est obligatoire.");
+      return;
+    }
 
+    let targetDate: Date | null = null;
     if (bookingMode === "custom") {
       if (!customDate || !customTime) {
         setErrorMsg("Veuillez sélectionner une date et une heure valides.");
         return;
       }
-      finalIso = new Date(`${customDate}T${customTime}:00`).toISOString();
+      targetDate = new Date(`${customDate}T${customTime}:00`);
+    } else if (selectedIso) {
+      targetDate = new Date(selectedIso);
     }
 
-    if (!finalIso) {
+    if (!targetDate || Number.isNaN(targetDate.getTime())) {
       setErrorMsg("Veuillez choisir un horaire.");
+      return;
+    }
+    if (targetDate.getTime() <= Date.now()) {
+      setErrorMsg("La date proposée doit être dans le futur.");
+      return;
+    }
+
+    const slotMs = targetDate.getTime();
+    const collides = bookedSlots.some(
+      (booked) => Math.abs(new Date(booked).getTime() - slotMs) < 60 * 60 * 1000,
+    );
+    if (collides) {
+      setErrorMsg("Ce créneau vient d’être réservé. Choisissez-en un autre.");
+      await refreshBookedSlots();
       return;
     }
 
@@ -194,23 +280,33 @@ export default function MentoratClient({
     setErrorMsg("");
 
     try {
-      const { data: newApt, error } = await supabase
-        .from("appointments")
-        .insert({
-          incube_id: incubeId,
-          mentor_id: mentor.id,
-          date_time: finalIso,
-          status: "en_attente",
-          agenda_notes: agendaNotes.trim(),
-        })
-        .select()
-        .single();
+      const finalIso = targetDate.toISOString();
+      const { data: appointmentId, error } = bookingMode === "calendar"
+        ? await supabase.rpc("book_mentor_slot", {
+            p_mentor_id: mentor.id,
+            p_date_time: finalIso,
+            p_agenda_notes: trimmedNotes,
+          })
+        : await supabase.rpc("propose_mentor_appointment", {
+            p_mentor_id: mentor.id,
+            p_date_time: finalIso,
+            p_message: trimmedNotes,
+          });
 
       if (error) throw error;
+      if (!appointmentId) throw new Error("La demande n’a pas pu être créée.");
 
-      if (newApt) {
-        setAppointments([newApt, ...appointments]);
-        setAllAppointments([...allAppointments, newApt]);
+      const { data: created, error: fetchError } = await supabase
+        .from("appointments")
+        .select("*")
+        .eq("id", appointmentId)
+        .single();
+      if (fetchError) throw fetchError;
+
+      const newApt = created as Appointment;
+      setAppointments((prev) => (prev.some((a) => a.id === newApt.id) ? prev : [newApt, ...prev]));
+      if (newApt.status === APPOINTMENT_STATUS.PENDING || newApt.status === APPOINTMENT_STATUS.ACCEPTED) {
+        setBookedSlots((prev) => (prev.includes(newApt.date_time) ? prev : [...prev, newApt.date_time]));
       }
 
       setSelectedIso(null);
@@ -219,9 +315,10 @@ export default function MentoratClient({
       setCustomTime("");
       setAgendaNotes("");
       router.refresh();
-      alert("Demande de session transmise à Nelson !");
-    } catch (err: any) {
-      setErrorMsg(`Erreur : ${err?.message || "Action impossible"}`);
+      toast.success(`Demande de session transmise à ${mentor.first_name || "votre mentor"} !`);
+    } catch (error: unknown) {
+      setErrorMsg(`Erreur : ${getErrorMessage(error)}`);
+      await refreshBookedSlots();
     } finally {
       setIsSubmitting(false);
     }
@@ -229,21 +326,31 @@ export default function MentoratClient({
 
   // 6. ANNULATION PAR L'INCUBÉ
   const handleCancelAppointment = async (aptId: string) => {
-    if (!confirm("Voulez-vous vraiment annuler cette réservation ?")) return;
+    const confirmed = await confirm({
+      title: "Annuler cette réservation ?",
+      description: "Le créneau sera immédiatement rouvert aux autres incubés.",
+      confirmLabel: "Oui, annuler",
+      cancelLabel: "Conserver",
+      tone: "danger",
+    });
+    if (!confirmed) return;
 
     try {
-      const { error } = await supabase
-        .from("appointments")
-        .update({ status: "cancelled" })
-        .eq("id", aptId);
+      const { data: cancelled, error } = await supabase.rpc("cancel_appointment", { p_appointment_id: aptId });
 
       if (error) throw error;
 
-      setAppointments((prev) => prev.map((a) => (a.id === aptId ? { ...a, status: "cancelled" } : a)));
-      setAllAppointments((prev) => prev.map((a) => (a.id === aptId ? { ...a, status: "cancelled" } : a)));
+      const cancelledRow = cancelled ? (cancelled as unknown as Appointment) : null;
+      const cancelledDate = cancelledRow?.date_time ?? appointments.find((a) => a.id === aptId)?.date_time;
+
+      setAppointments((prev) => prev.map((a) => (a.id === aptId ? { ...a, status: APPOINTMENT_STATUS.CANCELLED } : a)));
+      if (cancelledDate) {
+        setBookedSlots((prev) => prev.filter((dt) => dt !== cancelledDate));
+      }
       router.refresh();
-    } catch (err: any) {
-      alert("Erreur annulation : " + err?.message);
+      toast.info("Réservation annulée. Le créneau est de nouveau disponible.");
+    } catch (error: unknown) {
+      toast.error("Erreur annulation : " + getErrorMessage(error));
     }
   };
 
@@ -252,7 +359,7 @@ export default function MentoratClient({
       <div className="bg-white p-8 rounded-2xl border border-[#e7edf3] text-center mt-6">
         <AlertCircle size={40} className="mx-auto text-[#758396] mb-3" />
         <h2 className="text-xl font-bold text-[#081e2c]">Aucun mentor assigné</h2>
-        <p className="text-[#758396] text-sm mt-1">L'administration procèdera au matching de votre projet sous peu.</p>
+        <p className="text-[#758396] text-sm mt-1">L’administration procèdera au matching de votre projet sous peu.</p>
       </div>
     );
   }
@@ -332,21 +439,21 @@ export default function MentoratClient({
             <div className="space-y-6">
               
               {/* Onglets de Mode */}
-              <div className="flex items-center justify-between border-b border-[#e7edf3] pb-4">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-3 border-b border-[#e7edf3] pb-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => { setBookingMode("calendar"); setSelectedIso(null); }}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all sm:px-4 ${
                       bookingMode === "calendar"
                         ? "bg-[#081e2c] text-white shadow-sm"
                         : "bg-[#f4f6fb] text-[#758396] hover:bg-[#e7edf3]"
                     }`}
                   >
-                    Créneaux ouverts de Nelson
+                    Créneaux ouverts de {mentor.first_name || "votre mentor"}
                   </button>
                   <button
                     onClick={() => { setBookingMode("custom"); setSelectedIso(null); }}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 sm:px-4 ${
                       bookingMode === "custom"
                         ? "bg-[#087f71] text-white shadow-sm"
                         : "bg-[#f4f6fb] text-[#758396] hover:bg-[#e7edf3]"
@@ -367,7 +474,7 @@ export default function MentoratClient({
                       type="button"
                       onClick={() => setWeekOffset((prev) => Math.max(0, prev - 1))}
                       disabled={weekOffset === 0}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#e7edf3] text-xs font-bold text-[#081e2c] hover:border-[#087f71] disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm"
+                      className="flex min-h-[40px] items-center gap-1 rounded-lg border border-[#e7edf3] bg-white px-3 py-1.5 text-xs font-bold text-[#081e2c] shadow-sm transition-all hover:border-[#087f71] disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ChevronLeft size={16} /> Précédente
                     </button>
@@ -379,11 +486,17 @@ export default function MentoratClient({
                     <button
                       type="button"
                       onClick={() => setWeekOffset((prev) => prev + 1)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-[#e7edf3] text-xs font-bold text-[#081e2c] hover:border-[#087f71] transition-all shadow-sm"
+                      className="flex min-h-[40px] items-center gap-1 rounded-lg border border-[#e7edf3] bg-white px-3 py-1.5 text-xs font-bold text-[#081e2c] shadow-sm transition-all hover:border-[#087f71]"
                     >
                       Suivante <ChevronRight size={16} />
                     </button>
                   </div>
+
+                  {availabilities.length === 0 && (
+                    <div className="p-4 bg-[#f4f6fb] border border-[#e7edf3] rounded-xl text-xs text-[#758396]">
+                      Votre mentor n’a pas encore publié de créneaux récurrents. Utilisez l’onglet « Proposer un autre horaire ».
+                    </div>
+                  )}
 
                   {/* Grille des 5 jours (Lundi à Vendredi) */}
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2">
@@ -415,7 +528,7 @@ export default function MentoratClient({
                                   return (
                                     <div
                                       key={sIdx}
-                                      className="p-2 rounded-lg bg-gray-200/60 border border-transparent text-[#758396] text-center cursor-not-allowed opacity-60 flex items-center justify-between"
+                                      className="flex min-h-[44px] cursor-not-allowed items-center justify-between rounded-lg border border-transparent bg-gray-200/60 p-2 text-center text-[#758396] opacity-60"
                                       title={s.isPast ? "Créneau passé" : "Déjà réservé"}
                                     >
                                       <span className="text-[11px] font-medium">{s.time}</span>
@@ -434,7 +547,7 @@ export default function MentoratClient({
                                         `${dayDate.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} à ${s.time}`
                                       );
                                     }}
-                                    className={`w-full p-2 rounded-lg border text-xs font-bold transition-all flex items-center justify-between ${
+                                    className={`flex min-h-[44px] w-full items-center justify-between rounded-lg border p-2 text-xs font-bold transition-all active:scale-[0.97] ${
                                       isSelected
                                         ? "bg-[#087f71] text-white border-[#087f71] shadow-sm"
                                         : "bg-white text-[#081e2c] border-[#e7edf3] hover:border-[#087f71] hover:bg-emerald-50/50"
@@ -460,7 +573,7 @@ export default function MentoratClient({
                   <div>
                     <h3 className="text-sm font-bold text-[#081e2c]">Proposer une date libre</h3>
                     <p className="text-xs text-[#758396] mt-0.5">
-                      Si les horaires de Nelson ne correspondent pas à vos contraintes, proposez-lui un moment précis.
+                      Si les horaires de {mentor.first_name || "votre mentor"} ne correspondent pas à vos contraintes, proposez-lui un moment précis.
                     </p>
                   </div>
 
@@ -506,8 +619,10 @@ export default function MentoratClient({
                       value={agendaNotes}
                       onChange={(e) => setAgendaNotes(e.target.value)}
                       required
+                      maxLength={500}
                       className="w-full bg-[#f4f6fb] border border-[#e7edf3] rounded-xl p-3 text-sm text-[#081e2c] focus:outline-none focus:border-[#087f71]"
                     />
+                    <p className="text-[10px] text-[#758396] mt-1 text-right">{agendaNotes.length}/500</p>
                   </div>
 
                   {errorMsg && <p className="text-xs text-red-500 font-semibold">{errorMsg}</p>}
@@ -540,8 +655,9 @@ export default function MentoratClient({
               {appointments.map((apt) => {
                 const aptDate = new Date(apt.date_time);
                 const isPassed = aptDate < new Date();
-                const isConfirmed = apt.status === "confirme" || apt.status === "accepted";
-                const isCancelled = apt.status === "annule" || apt.status === "cancelled" || apt.status === "rejected";
+                const isConfirmed = apt.status === APPOINTMENT_STATUS.ACCEPTED;
+                const isRejected = apt.status === APPOINTMENT_STATUS.REJECTED;
+                const isCancelled = apt.status === APPOINTMENT_STATUS.CANCELLED || isRejected;
 
                 return (
                   <div
@@ -571,7 +687,7 @@ export default function MentoratClient({
                           </span>
                         ) : isCancelled ? (
                           <span className="text-[10px] font-bold uppercase text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-200">
-                            Annulé
+                            {isRejected ? "Refusé" : "Annulé"}
                           </span>
                         ) : (
                           <span className="text-[10px] font-bold uppercase text-[#c5a059] bg-orange-50 px-2 py-0.5 rounded border border-orange-200">
@@ -580,7 +696,20 @@ export default function MentoratClient({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {isConfirmed && !isPassed && (
+                          <AddToCalendarButton
+                            compact
+                            event={{
+                              uid: `appointment-${apt.id}@pathforge.app`,
+                              title: `Session mentorat — ${mentor.first_name || "Mentor"}${mentor.last_name ? ` ${mentor.last_name}` : ""}`,
+                              description: apt.agenda_notes || "Session de mentorat PathForge",
+                              location: apt.meet_link || null,
+                              start: apt.date_time,
+                            }}
+                          />
+                        )}
+
                         {isConfirmed && apt.meet_link && !isPassed && (
                           <a
                             href={apt.meet_link}
@@ -592,10 +721,10 @@ export default function MentoratClient({
                           </a>
                         )}
 
-                        {!isCancelled && !isConfirmed && !isPassed && (
+                        {!isCancelled && !isPassed && (
                           <button
                             onClick={() => handleCancelAppointment(apt.id)}
-                            className="text-xs text-red-500 hover:text-red-700 font-semibold px-1"
+                            className="text-xs text-red-500 hover:text-red-700 font-semibold px-1 min-h-[32px]"
                           >
                             Annuler
                           </button>
@@ -620,4 +749,65 @@ export default function MentoratClient({
 
     </div>
   );
+}
+
+/**
+ * Convertit une heure murale (année/mois/jour/heure dans le fuseau IANA donné)
+ * en instant UTC, sans dépendance externe.
+ */
+function zonedDateTimeToUtc(
+  year: number,
+  monthIndex: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
+  const wallClockUtc = Date.UTC(year, monthIndex, day, hour, minute, 0);
+  try {
+    let candidate = new Date(wallClockUtc);
+    for (let i = 0; i < 2; i += 1) {
+      const zoned = getZonedDateParts(candidate, timeZone);
+      const zonedAsUtc = Date.UTC(
+        zoned.year,
+        zoned.month - 1,
+        zoned.day,
+        zoned.hour,
+        zoned.minute,
+        zoned.second,
+      );
+      const offset = zonedAsUtc - candidate.getTime();
+      candidate = new Date(wallClockUtc - offset);
+    }
+    return candidate;
+  } catch {
+    return new Date(year, monthIndex, day, hour, minute, 0);
+  }
+}
+
+function getZonedDateParts(date: Date, timeZone: string) {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const parts: Record<string, number> = {};
+  for (const part of formatter.formatToParts(date)) {
+    if (part.type !== "literal") {
+      parts[part.type] = Number(part.value);
+    }
+  }
+  return {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hour: parts.hour,
+    minute: parts.minute,
+    second: parts.second,
+  };
 }

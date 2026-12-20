@@ -1,11 +1,14 @@
+import { Suspense } from "react";
 import IncubeSidebar from "@/components/incube/IncubeSidebar";
 import IncubeHeader from "@/components/incube/IncubeHeader";
 import { ShieldAlert } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { requireUser } from "@/lib/auth/server";
 import { connection } from "next/server";
+import { MobileNavProvider } from "@/components/layout/MobileNavContext";
+import AmbientGlow from "@/components/layout/AmbientGlow";
+import PageTransition from "@/components/motion/PageTransition";
 
 export const instant = false;
-const currentUserId = "7bf38fa8-6f54-4d2e-9d2f-12553280e8c8";
 
 export default async function IncubeLayout({
   children,
@@ -13,6 +16,8 @@ export default async function IncubeLayout({
   children: React.ReactNode;
 }) {
   await connection();
+  const { supabase, user } = await requireUser();
+  const currentUserId = user.id;
 
   // On récupère le profil (pour la semaine) et le projet (pour l'upload)
   const { data: profile } = await supabase.from("profiles").select("status, first_name, created_at").eq("id", currentUserId).single();
@@ -25,7 +30,7 @@ export default async function IncubeLayout({
           <div className="w-16 h-16 bg-[#e6f2f1] text-[#087f71] rounded-full flex items-center justify-center mx-auto mb-6">
             <ShieldAlert size={32} />
           </div>
-          <h1 className="text-xl font-bold text-[#081e2c] mb-2">Compte en cours d'analyse</h1>
+          <h1 className="text-xl font-bold text-[#081e2c] mb-2">Compte en cours d’analyse</h1>
           <p className="text-sm text-[#758396]">Votre profil est actuellement en cours de vérification. Vous serez notifié dès son activation.</p>
         </div>
       </div>
@@ -37,18 +42,31 @@ export default async function IncubeLayout({
   const projectId = project?.id || null;
 
   return (
-    <div className="flex h-screen bg-[#f4f6fb] font-sans">
-      <div className="hidden md:block w-64 flex-shrink-0">
+    <MobileNavProvider>
+      <div className="pf-canvas relative flex h-dvh overflow-hidden font-sans">
+        <AmbientGlow />
+        <div className="hidden w-64 shrink-0 md:block" aria-hidden="true" />
         <IncubeSidebar />
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+          <IncubeHeader firstName={firstName} createdAt={createdAt} projectId={projectId} userId={currentUserId} />
+          <main className="pf-scroll relative flex-1 overflow-y-auto p-4 pb-14 sm:p-6 lg:p-8">
+            <div className="mx-auto w-full max-w-7xl">
+              <Suspense fallback={<PageFallback />}>
+                <PageTransition>{children}</PageTransition>
+              </Suspense>
+            </div>
+          </main>
+        </div>
       </div>
-      <div className="flex-1 flex flex-col min-w-0">
-       <IncubeHeader firstName={firstName} createdAt={createdAt} projectId={projectId} userId={currentUserId} />
-        <main className="flex-1 overflow-y-auto p-8">
-          <div className="max-w-6xl mx-auto">
-            {children}
-          </div>
-        </main>
-      </div>
+    </MobileNavProvider>
+  );
+}
+
+function PageFallback() {
+  return (
+    <div className="animate-pulse space-y-3" aria-hidden="true">
+      <div className="h-8 w-64 max-w-full rounded-lg bg-[#e7edf3]" />
+      <div className="h-4 w-96 max-w-full rounded-md bg-[#e7edf3]/80" />
     </div>
   );
 }

@@ -2,7 +2,10 @@
 
 import { useState, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
+import { buildStorageFileName } from "@/lib/utils";
+import { getErrorMessage } from "@/lib/errors";
 import { useRouter } from "next/navigation";
+import { useToast, useConfirm } from "@/components/ui/ToastProvider";
 import { 
   BookOpen, 
   Plus, 
@@ -13,10 +16,7 @@ import {
   Search, 
   ExternalLink, 
   HelpCircle, 
-  CheckCircle2, 
-  AlertCircle,
-  X,
-  FileCheck
+  X
 } from "lucide-react";
 
 export type Formation = {
@@ -24,8 +24,8 @@ export type Formation = {
   title: string;
   description: string | null;
   type: string;
-  file_url: string;
-  created_at: string;
+  file_url: string | null;
+  created_at: string | null;
 };
 
 export default function FormationManagerClient({ 
@@ -34,6 +34,8 @@ export default function FormationManagerClient({
   initialFormations: Formation[] 
 }) {
   const router = useRouter();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [formations, setFormations] = useState<Formation[]>(initialFormations);
   
   // États du formulaire
@@ -102,9 +104,9 @@ export default function FormationManagerClient({
     setErrorMsg("");
 
     try {
-      // 1. Upload vers le bucket Supabase "formations"
-      const fileExt = file.name.split('.').pop();
-      const cleanFileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+      // 1. Upload vers le bucket privé Supabase "formations"
+      // On stocke le chemin de l'objet : les URLs signées sont générées à la lecture.
+      const cleanFileName = buildStorageFileName(file.name);
       const filePath = `${type}/${cleanFileName}`;
 
       const { error: uploadError } = await supabase.storage
@@ -113,19 +115,14 @@ export default function FormationManagerClient({
 
       if (uploadError) throw uploadError;
 
-      // 2. Récupérer l'URL publique
-      const { data: publicUrlData } = supabase.storage
-        .from('formations')
-        .getPublicUrl(filePath);
-
-      // 3. Insertion dans la table public.formations
+      // 2. Insertion dans la table public.formations (file_url = chemin Storage)
       const { data: insertedData, error: dbError } = await supabase
         .from("formations")
         .insert({
           title: title.trim(),
           description: description.trim() || null,
           type: type,
-          file_url: publicUrlData.publicUrl
+          file_url: filePath
         })
         .select()
         .single();
@@ -156,11 +153,11 @@ export default function FormationManagerClient({
       setOptA("");
       setOptB("");
       router.refresh();
-      alert("Formation publiée avec succès dans le catalogue !");
+      toast.success("Formation publiée avec succès dans le catalogue !");
 
-    } catch (err: any) {
-      console.error("Erreur publication formation:", err);
-      setErrorMsg(`Erreur : ${err?.message || "Impossible de publier la formation. Vérifiez que le bucket 'formations' existe bien."}`);
+    } catch (error: unknown) {
+      console.error("Erreur publication formation:", error);
+      setErrorMsg(`Erreur : ${getErrorMessage(error, "Impossible de publier la formation. Vérifiez que le bucket 'formations' existe bien.")}`);
     } finally {
       setIsUploading(false);
     }
@@ -168,7 +165,13 @@ export default function FormationManagerClient({
 
   // Suppression d'un module
   const handleDelete = async (id: string, titleToDelete: string) => {
-    if (!confirm(`Êtes-vous sûr de vouloir supprimer définitivement le module "${titleToDelete}" ?`)) return;
+    const confirmed = await confirm({
+      title: "Supprimer ce module ?",
+      description: `Le module « ${titleToDelete} » sera définitivement retiré du catalogue de formations.`,
+      confirmLabel: "Supprimer",
+      tone: "danger",
+    });
+    if (!confirmed) return;
 
     try {
       const { error } = await supabase
@@ -180,9 +183,30 @@ export default function FormationManagerClient({
 
       setFormations(formations.filter(f => f.id !== id));
       router.refresh();
-    } catch (err: any) {
-      console.error("Erreur suppression:", err);
-      alert(`Erreur : ${err?.message || "Action impossible"}`);
+    } catch (error: unknown) {
+      console.error("Erreur suppression:", error);
+      toast.error(`Erreur : ${getErrorMessage(error)}`);
+    }
+  };
+
+  // Ouvre un fichier du bucket privé "formations" via une URL signée courte
+  const openFormationFile = async (storedValue: string | null) => {
+    if (!storedValue) {
+      toast.warning("Aucun fichier n’est associé à cette formation.");
+      return;
+    }
+    try {
+      if (/^https?:\/\//i.test(storedValue)) {
+        window.open(storedValue, "_blank", "noopener,noreferrer");
+        return;
+      }
+      const { data, error } = await supabase.storage
+        .from("formations")
+        .createSignedUrl(storedValue, 300);
+      if (error) throw error;
+      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    } catch (error: unknown) {
+      toast.error(`Impossible d’ouvrir le fichier : ${getErrorMessage(error, "Erreur inconnue")}`);
     }
   };
 
@@ -226,7 +250,7 @@ export default function FormationManagerClient({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         
         {/* Formulaire de Publication (Colonne Gauche) */}
-        <div className="lg:col-span-1 bg-white p-6 rounded-2xl border border-[#e7edf3] shadow-sm sticky top-28">
+        <div className="rounded-2xl border border-[#e7edf3] bg-white p-5 shadow-sm sm:p-6 lg:sticky lg:top-28 lg:col-span-1">
           <div className="flex items-center gap-2 mb-6 text-[#081e2c]">
             <Plus size={20} className="text-[#087f71]" />
             <h2 className="text-lg font-bold">Publier un nouveau module</h2>
@@ -278,7 +302,7 @@ export default function FormationManagerClient({
 
             {/* Description */}
             <div>
-              <label className="block text-xs font-bold text-[#758396] uppercase tracking-wider mb-2">Objectifs d'apprentissage</label>
+              <label className="block text-xs font-bold text-[#758396] uppercase tracking-wider mb-2">Objectifs d’apprentissage</label>
               <textarea
                 rows={3}
                 placeholder="Décrivez les compétences acquises par l'incubé..."
@@ -413,14 +437,14 @@ export default function FormationManagerClient({
             </div>
 
             <div className="flex items-center gap-1.5 self-end sm:self-auto">
-              {[
+              {([
                 { id: "all", label: "Tous" },
                 { id: "video", label: "Vidéos" },
                 { id: "pdf", label: "PDFs" },
-              ].map((filter) => (
+              ] as const).map((filter) => (
                 <button
                   key={filter.id}
-                  onClick={() => setTypeFilter(filter.id as any)}
+                  onClick={() => setTypeFilter(filter.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all ${
                     typeFilter === filter.id
                       ? "bg-[#081e2c] text-white shadow-sm"
@@ -466,15 +490,13 @@ export default function FormationManagerClient({
                   </div>
 
                   <div className="flex items-center gap-3 self-end sm:self-auto">
-                    <a
-                      href={f.file_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      onClick={() => void openFormationFile(f.file_url)}
                       className="p-2 text-[#758396] hover:text-[#087f71] hover:bg-[#e6f2f1] rounded-lg transition-colors"
                       title="Consulter le fichier"
                     >
                       <ExternalLink size={18} />
-                    </a>
+                    </button>
                     <button
                       onClick={() => handleDelete(f.id, f.title)}
                       className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"

@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase/server";
 import { connection } from "next/server";
 import MatchingClient, { 
   ProjectWithRelations, 
@@ -10,6 +10,7 @@ export const instant = false;
 
 export default async function AdminMatchingPage() {
   await connection();
+  const supabase = await createClient();
 
   // 1. Récupération parallèle des données (Projets, Mentors et Incubés)
   const [projectsRes, mentorsRes, incubesRes] = await Promise.all([
@@ -44,11 +45,11 @@ export default async function AdminMatchingPage() {
   });
 
   return (
-    <div className="space-y-8 pb-10">
+    <div className="space-y-8 pb-10 page-enter">
       <div>
         <h1 className="text-3xl font-bold text-[#081e2c] mb-2">Matching Incubation</h1>
         <p className="text-[#758396] text-sm font-medium">
-          Associez chaque projet de start-up à son Mentor référent pour activer le suivi et l'évaluation des livrables.
+          Associez chaque projet de start-up à son Mentor référent pour activer le suivi et l’évaluation des livrables.
         </p>
       </div>
 

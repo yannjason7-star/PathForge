@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
+import { getErrorMessage } from "@/lib/errors";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/components/ui/ToastProvider";
 import { 
   Bell, 
   CheckCheck, 
@@ -10,8 +12,7 @@ import {
   Trash2, 
   Calendar, 
   FileText, 
-  Sparkles,
-  Info
+  Sparkles
 } from "lucide-react";
 
 export type NotificationItem = {
@@ -31,18 +32,24 @@ export default function NotificationsClient({
   userId: string;
 }) {
   const router = useRouter();
+  const toast = useToast();
   const [notifications, setNotifications] = useState<NotificationItem[]>(initialNotifications);
   const [filter, setFilter] = useState<"all" | "unread">("all");
 
-  // Écoute temps réel des alertes de Nelson ou du système
+  // Écoute temps réel des alertes du mentor ou du système
   useEffect(() => {
+    if (!userId) return;
+
     const channel = supabase
-      .channel("page-notifications")
+      .channel(`page-notifications-${userId}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
         (payload) => {
-          setNotifications((prev) => [payload.new as NotificationItem, ...prev]);
+          const inserted = payload.new as NotificationItem;
+          setNotifications((prev) =>
+            (prev.some((n) => n.id === inserted.id) ? prev : [inserted, ...prev])
+          );
         }
       )
       .on(
@@ -53,6 +60,16 @@ export default function NotificationsClient({
           setNotifications((prev) =>
             prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n))
           );
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
+        (payload) => {
+          const removed = payload.old as Partial<NotificationItem>;
+          if (removed.id) {
+            setNotifications((prev) => prev.filter((n) => n.id !== removed.id));
+          }
         }
       )
       .subscribe();
@@ -68,20 +85,37 @@ export default function NotificationsClient({
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read_at: now } : n))
     );
-    await supabase.from("notifications").update({ read_at: now }).eq("id", id);
+    const { error } = await supabase
+      .from("notifications")
+      .update({ read_at: now })
+      .eq("id", id)
+      .eq("user_id", userId);
+    if (error) {
+      toast.error("Impossible de marquer la notification comme lue : " + getErrorMessage(error));
+    }
     router.refresh();
   };
 
   const handleMarkAllAsRead = async () => {
     const now = new Date().toISOString();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read_at: now })));
-    await supabase.from("notifications").update({ read_at: now }).eq("user_id", userId).is("read_at", null);
+    setNotifications((prev) => prev.map((n) => ({ ...n, read_at: n.read_at ?? now })));
+    const { error } = await supabase.rpc("mark_all_notifications_read");
+    if (error) {
+      toast.error("Impossible de tout marquer comme lu : " + getErrorMessage(error));
+    }
     router.refresh();
   };
 
   const handleDelete = async (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-    await supabase.from("notifications").delete().eq("id", id);
+    const { error } = await supabase
+      .from("notifications")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId);
+    if (error) {
+      toast.error("Impossible de supprimer la notification : " + getErrorMessage(error));
+    }
     router.refresh();
   };
 

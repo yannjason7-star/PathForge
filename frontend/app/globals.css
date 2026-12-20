@@ -1,8 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --pf-canvas: #f4f6fb;
+  --pf-navy: #081e2c;
+  --pf-teal: #087f71;
+  --pf-gold: #c5a059;
+  --pf-border: #e7edf3;
+  --pf-muted: #758396;
+  --background: var(--pf-canvas);
+  --foreground: var(--pf-navy);
 }
 
 @theme inline {
@@ -12,15 +18,277 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+[role="button"],
+input[type="button"],
+input[type="submit"],
+label[for] {
+  touch-action: manipulation;
+}
+
+::selection {
+  background: rgba(8, 127, 113, 0.16);
+  color: var(--pf-navy);
+}
+
+/* ------------------------------------------------------------------ */
+/* PathForge motion system                                             */
+/* Composable enter animations (tw-animate compatible subset).         */
+/* `animate-in` + `fade-in` / `zoom-in-95` / `slide-in-from-bottom-2`. */
+/* ------------------------------------------------------------------ */
+
+@keyframes pf-enter {
+  from {
+    opacity: var(--pf-enter-opacity, 1);
+    transform: translate3d(var(--pf-enter-x, 0px), var(--pf-enter-y, 0px), 0)
+      scale(var(--pf-enter-scale, 1));
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@utility animate-in {
+  animation: pf-enter var(--pf-duration, var(--tw-duration, 180ms))
+    cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@utility fade-in {
+  --pf-enter-opacity: 0;
+}
+
+@utility zoom-in-95 {
+  --pf-enter-scale: 0.95;
+}
+
+@utility zoom-in-98 {
+  --pf-enter-scale: 0.98;
+}
+
+@utility slide-in-from-bottom-2 {
+  --pf-enter-y: 0.5rem;
+}
+
+@utility slide-in-from-bottom-3 {
+  --pf-enter-y: 0.75rem;
+}
+
+@utility slide-in-from-bottom-4 {
+  --pf-enter-y: 1rem;
+}
+
+@utility slide-in-from-top-2 {
+  --pf-enter-y: -0.5rem;
+}
+
+/* Slow ambient drift used by the public landing glows. */
+@keyframes pf-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -18px, 0) scale(1.05);
+  }
+}
+
+@utility pf-drift {
+  animation: pf-drift 14s ease-in-out infinite;
+}
+
+/* Standard page entrance: 240ms fade + 8px rise.
+   `backwards` fill so no residual transform creates a containing block
+   for sticky/fixed descendants (modals, popovers) after the animation. */
+@utility page-enter {
+  animation: pf-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --pf-enter-opacity: 0;
+  --pf-enter-y: 8px;
+}
+
+/* Soft ambient canvas: teal top-right, gold bottom-left. */
+@utility pf-canvas {
+  background-color: var(--pf-canvas);
+  background-image:
+    radial-gradient(1100px 520px at 100% -10%, rgba(8, 127, 113, 0.07), transparent 62%),
+    radial-gradient(900px 480px at -15% 110%, rgba(197, 160, 89, 0.07), transparent 60%);
+}
+
+/* Discreet scrollbars inside dashboard content areas. */
+@utility pf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #d5dee8 transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: #d5dee8;
+    border-radius: 999px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Premium mobile-first motion layer (Mission 9 — 2026-12-20)          */
+/* ------------------------------------------------------------------ */
+
+@keyframes pf-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pf-pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes pf-live-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(8, 127, 113, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(8, 127, 113, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(8, 127, 113, 0);
+  }
+}
+
+@keyframes pf-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Staggered entrance for direct children (server-rendered friendly). */
+.pf-stagger > * {
+  animation: pf-rise 0.62s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.pf-stagger > *:nth-child(1) { animation-delay: 30ms; }
+.pf-stagger > *:nth-child(2) { animation-delay: 90ms; }
+.pf-stagger > *:nth-child(3) { animation-delay: 150ms; }
+.pf-stagger > *:nth-child(4) { animation-delay: 210ms; }
+.pf-stagger > *:nth-child(5) { animation-delay: 270ms; }
+.pf-stagger > *:nth-child(6) { animation-delay: 330ms; }
+.pf-stagger > *:nth-child(7) { animation-delay: 390ms; }
+.pf-stagger > *:nth-child(8) { animation-delay: 450ms; }
+.pf-stagger > *:nth-child(n + 9) { animation-delay: 510ms; }
+
+/* Hover depth elevation. */
+.pf-card {
+  transition:
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.35s ease;
+}
+.pf-card:hover {
+  transform: translateY(-6px);
+  box-shadow:
+    0 26px 50px -26px rgba(8, 30, 44, 0.32),
+    0 6px 18px -10px rgba(8, 30, 44, 0.12);
+}
+.pf-card:active {
+  transform: translateY(-2px) scale(0.995);
+}
+
+.pf-press {
+  transition: transform 0.12s ease;
+}
+.pf-press:active {
+  transform: scale(0.97);
+}
+
+.pf-glass {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+}
+
+.pf-live-dot {
+  animation: pf-pulse-soft 1.6s ease-in-out infinite;
+}
+
+.pf-live-ring {
+  animation: pf-live-ring 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.pf-drift-slow {
+  animation-duration: 20s;
+  animation-delay: -4s;
+}
+
+.pf-drift-reverse {
+  animation-direction: reverse;
+  animation-duration: 17s;
+}
+
+.pf-shimmer {
+  background: linear-gradient(
+    100deg,
+    rgba(231, 237, 243, 0.65) 20%,
+    rgba(255, 255, 255, 0.95) 40%,
+    rgba(231, 237, 243, 0.65) 60%
+  );
+  background-size: 200% 100%;
+  animation: pf-shimmer 1.6s linear infinite;
+}
+
+.pf-title-gradient {
+  background: linear-gradient(120deg, #081e2c 25%, #087f71 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.pf-safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .pf-card:hover,
+  .pf-press:active {
+    transform: none !important;
+  }
 }

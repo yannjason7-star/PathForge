@@ -1,11 +1,11 @@
-﻿import { supabase } from "@/lib/supabase";
+﻿import { createClient } from "@/lib/supabase/server";
 import { connection } from "next/server";
+import { DELIVERABLE_STATUS, PROJECT_STATUS } from "@/lib/constants";
 import { 
   Users, 
   Target, 
   Clock, 
   Coins, 
-  AlertCircle, 
   CheckCircle2, 
   ChevronRight, 
   UserCheck, 
@@ -18,12 +18,19 @@ export const instant = false;
 
 export default async function AdminDashboardPage() {
   await connection();
+  const supabase = await createClient();
 
-  // 1. Requêtes parallèles vers Supabase pour les KPIs et le KYC
-  const [profilesRes, projectsRes, deliverablesRes, invoicesRes, pendingProfilesRes] = await Promise.all([
+  // Exécution stricte de TOUTES les requêtes en parallèle (Zéro attente en cascade)
+  const [
+    profilesRes, 
+    projectsRes, 
+    deliverablesRes, 
+    invoicesRes, 
+    pendingProfilesRes
+  ] = await Promise.all([
     supabase.from("profiles").select("*", { count: "exact", head: true }),
-    supabase.from("projects").select("*", { count: "exact", head: true }).in("status", ["en_dev", "lance"]),
-    supabase.from("deliverables").select("*", { count: "exact", head: true }).eq("status", "en_attente"),
+    supabase.from("projects").select("*", { count: "exact", head: true }).in("status", [PROJECT_STATUS.EN_DEV, PROJECT_STATUS.LANCE]),
+    supabase.from("deliverables").select("*", { count: "exact", head: true }).eq("status", DELIVERABLE_STATUS.EN_ATTENTE),
     supabase.from("invoices").select("amount, status"),
     supabase.from("profiles")
       .select("id, first_name, last_name, email, role, created_at")
@@ -32,12 +39,11 @@ export default async function AdminDashboardPage() {
       .limit(5)
   ]);
 
-  // 2. Traitement des données statistiques
   const totalUsers = profilesRes.count || 0;
   const activeProjects = projectsRes.count || 0;
   const pendingDeliverables = deliverablesRes.count || 0;
 
-  // Calcul du CA Potentiel (somme des montants de devis)
+  // Calcul du CA Potentiel en mémoire
   const potentialRevenue = (invoicesRes.data || []).reduce((acc, curr) => {
     return acc + (Number(curr.amount) || 0);
   }, 0);
@@ -45,13 +51,13 @@ export default async function AdminDashboardPage() {
   const pendingUsers = pendingProfilesRes.data || [];
 
   return (
-    <div className="space-y-8 pb-10">
+    <div className="pf-stagger space-y-8 pb-10">
       
       {/* En-tête */}
       <div>
         <h1 className="text-3xl font-bold text-[#081e2c] mb-2">Tour de Contrôle</h1>
         <p className="text-[#758396] text-sm font-medium">
-          Surveillance globale de l'activité, validation KYC et indicateurs clés de PathForge.
+          Surveillance globale de l’activité, validation KYC et indicateurs clés de PathForge.
         </p>
       </div>
 
@@ -59,10 +65,10 @@ export default async function AdminDashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         
         {/* KPI 1 : Inscrits Totaux */}
-        <div className="bg-white p-6 rounded-2xl border border-[#e7edf3] shadow-sm flex flex-col justify-between">
+        <div className="pf-card flex flex-col justify-between rounded-2xl border border-[#e7edf3] bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold text-[#758396] uppercase tracking-wider">Inscrits Totaux</span>
-            <div className="w-9 h-9 rounded-xl bg-[#f4f6fb] text-[#081e2c] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[#f4f6fb] text-[#081e2c] flex items-center justify-center">
               <Users size={18} />
             </div>
           </div>
@@ -73,10 +79,10 @@ export default async function AdminDashboardPage() {
         </div>
 
         {/* KPI 2 : Projets Actifs */}
-        <div className="bg-white p-6 rounded-2xl border border-[#e7edf3] shadow-sm flex flex-col justify-between">
+        <div className="pf-card flex flex-col justify-between rounded-2xl border border-[#e7edf3] bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold text-[#758396] uppercase tracking-wider">Projets Actifs</span>
-            <div className="w-9 h-9 rounded-xl bg-[#e6f2f1] text-[#087f71] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[#e6f2f1] text-[#087f71] flex items-center justify-center">
               <Target size={18} />
             </div>
           </div>
@@ -87,10 +93,10 @@ export default async function AdminDashboardPage() {
         </div>
 
         {/* KPI 3 : Livrables en attente */}
-        <div className="bg-white p-6 rounded-2xl border border-[#e7edf3] shadow-sm flex flex-col justify-between">
+        <div className="pf-card flex flex-col justify-between rounded-2xl border border-[#e7edf3] bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold text-[#758396] uppercase tracking-wider">Livrables en attente</span>
-            <div className="w-9 h-9 rounded-xl bg-orange-50 text-[#c5a059] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#c5a059] flex items-center justify-center">
               <Clock size={18} />
             </div>
           </div>
@@ -101,10 +107,10 @@ export default async function AdminDashboardPage() {
         </div>
 
         {/* KPI 4 : CA Potentiel */}
-        <div className="bg-[#081e2c] p-6 rounded-2xl border border-[#172538] shadow-md flex flex-col justify-between">
+        <div className="pf-card flex flex-col justify-between rounded-2xl border border-[#172538] bg-gradient-to-br from-[#061b28] via-[#081e2c] to-[#0a3142] p-6 shadow-md">
           <div className="flex items-center justify-between mb-4">
-            <span className="text-xs font-bold text-[#758396] uppercase tracking-wider">CA Prévisionnel</span>
-            <div className="w-9 h-9 rounded-xl bg-[#172538] text-[#c5a059] flex items-center justify-center">
+            <span className="text-xs font-bold text-[#9aa7b6] uppercase tracking-wider">CA Prévisionnel</span>
+            <div className="w-10 h-10 rounded-xl bg-[#172538] text-[#c5a059] flex items-center justify-center">
               <Coins size={18} />
             </div>
           </div>
@@ -149,7 +155,7 @@ export default async function AdminDashboardPage() {
             <CheckCircle2 size={24} className="text-emerald-600 flex-shrink-0" />
             <div>
               <p className="text-sm font-bold text-[#081e2c]">Tous les comptes sont validés</p>
-              <p className="text-xs text-[#758396] mt-0.5">Aucun nouvel utilisateur n'est bloqué dans le sas de sécurité.</p>
+              <p className="text-xs text-[#758396] mt-0.5">Aucun nouvel utilisateur n’est bloqué dans le sas de sécurité.</p>
             </div>
           </div>
         ) : (
@@ -173,8 +179,9 @@ export default async function AdminDashboardPage() {
                     {user.role}
                   </span>
                   <Link
-                    href={`/admin/utilisateurs?focus=${user.id}`}
-                    className="bg-[#087f71] hover:bg-[#066459] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1"
+                    href={`/admin/utilisateurs`}
+                    prefetch
+                    className="bg-[#087f71] hover:bg-[#066459] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-all duration-200 active:scale-[0.98] flex items-center gap-1"
                   >
                     Examiner <ChevronRight size={14} />
                   </Link>
@@ -192,7 +199,8 @@ export default async function AdminDashboardPage() {
           
           <Link 
             href="/admin/matching"
-            className="bg-white p-5 rounded-2xl border border-[#e7edf3] hover:border-[#087f71] transition-all shadow-sm flex items-center gap-4 group"
+            prefetch
+            className="pf-card group flex items-center gap-3 rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm hover:border-[#087f71] sm:gap-4 sm:p-5"
           >
             <div className="w-12 h-12 rounded-xl bg-[#e6f2f1] text-[#087f71] flex items-center justify-center group-hover:bg-[#087f71] group-hover:text-white transition-colors">
               <UserCheck size={22} />
@@ -205,7 +213,8 @@ export default async function AdminDashboardPage() {
 
           <Link 
             href="/admin/formations"
-            className="bg-white p-5 rounded-2xl border border-[#e7edf3] hover:border-[#087f71] transition-all shadow-sm flex items-center gap-4 group"
+            prefetch
+            className="pf-card group flex items-center gap-3 rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm hover:border-[#087f71] sm:gap-4 sm:p-5"
           >
             <div className="w-12 h-12 rounded-xl bg-[#f4f6fb] text-[#081e2c] flex items-center justify-center group-hover:bg-[#081e2c] group-hover:text-white transition-colors">
               <BookOpen size={22} />
@@ -218,7 +227,8 @@ export default async function AdminDashboardPage() {
 
           <Link 
             href="/admin/entreprises"
-            className="bg-white p-5 rounded-2xl border border-[#e7edf3] hover:border-[#087f71] transition-all shadow-sm flex items-center gap-4 group"
+            prefetch
+            className="pf-card group flex items-center gap-3 rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm hover:border-[#087f71] sm:gap-4 sm:p-5"
           >
             <div className="w-12 h-12 rounded-xl bg-[#f4f6fb] text-[#c5a059] flex items-center justify-center group-hover:bg-[#c5a059] group-hover:text-white transition-colors">
               <Building2 size={22} />

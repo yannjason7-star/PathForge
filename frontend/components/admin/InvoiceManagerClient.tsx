@@ -2,37 +2,38 @@
 
 import { useState, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
+import { buildStorageFileName } from "@/lib/utils";
+import { INVOICE_STATUS } from "@/lib/constants";
+import { getErrorMessage } from "@/lib/errors";
 import { useRouter } from "next/navigation";
+import { useToast, useConfirm } from "@/components/ui/ToastProvider";
 import { 
   Building2, 
   Plus, 
   Coins, 
-  FileText, 
   UploadCloud, 
   Search, 
   ExternalLink, 
   Trash2, 
   CheckCircle2, 
-  Clock, 
-  AlertCircle,
-  FileCheck
+  Clock
 } from "lucide-react";
 
 export type EntrepriseProfile = {
   id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
 };
 
 export type InvoiceWithEntreprise = {
   id: string;
   title: string | null;
-  amount: number;
-  status: string;
-  file_url: string;
-  created_at: string;
-  entreprise_id: string;
+  amount: number | null;
+  status: string | null;
+  file_url: string | null;
+  created_at: string | null;
+  entreprise_id: string | null;
   entreprise: EntrepriseProfile | null;
 };
 
@@ -44,13 +45,15 @@ export default function InvoiceManagerClient({
   entreprisesList: EntrepriseProfile[];
 }) {
   const router = useRouter();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [invoices, setInvoices] = useState<InvoiceWithEntreprise[]>(initialInvoices);
 
   // Formulaire d'émission de devis
   const [selectedEntrepriseId, setSelectedEntrepriseId] = useState("");
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
-  const [status, setStatus] = useState("devis_envoye");
+  const [status, setStatus] = useState<string>(INVOICE_STATUS.DEVIS_ENVOYE);
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -64,9 +67,9 @@ export default function InvoiceManagerClient({
     const totalCount = invoices.length;
     const totalAmount = invoices.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
     const paidAmount = invoices
-      .filter((i) => i.status === "paye")
+      .filter((i) => i.status === INVOICE_STATUS.PAYE)
       .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-    const pendingCount = invoices.filter((i) => i.status !== "paye").length;
+    const pendingCount = invoices.filter((i) => i.status !== INVOICE_STATUS.PAYE).length;
 
     return { totalCount, totalAmount, paidAmount, pendingCount };
   }, [invoices]);
@@ -97,8 +100,7 @@ export default function InvoiceManagerClient({
 
     try {
       // 1. Upload vers le bucket "invoices"
-      const fileExt = file.name.split(".").pop();
-      const fileName = `${Date.now()}_${file.name}`;
+      const fileName = buildStorageFileName(file.name);
       const filePath = `${selectedEntrepriseId}/${fileName}`;
 
       const { error: uploadError } = await supabase.storage
@@ -139,10 +141,10 @@ export default function InvoiceManagerClient({
       setAmount("");
       setFile(null);
       router.refresh();
-      alert("Devis émis et enregistré avec succès !");
-    } catch (err: any) {
-      console.error("Erreur émission devis:", err);
-      setErrorMsg(`Erreur : ${err?.message || "Impossible d'enregistrer le devis."}`);
+      toast.success("Devis émis et enregistré avec succès !");
+    } catch (error: unknown) {
+      console.error("Erreur émission devis:", error);
+      setErrorMsg(`Erreur : ${getErrorMessage(error, "Impossible d'enregistrer le devis.")}`);
     } finally {
       setIsUploading(false);
     }
@@ -162,14 +164,20 @@ export default function InvoiceManagerClient({
         prev.map((i) => (i.id === id ? { ...i, status: newStatus } : i))
       );
       router.refresh();
-    } catch (err: any) {
-      alert(`Erreur : ${err?.message || "Action impossible"}`);
+    } catch (error: unknown) {
+      toast.error(`Erreur : ${getErrorMessage(error)}`);
     }
   };
 
   // Suppression d'un devis
   const handleDeleteInvoice = async (id: string) => {
-    if (!confirm("Voulez-vous supprimer ce document de facturation ?")) return;
+    const confirmed = await confirm({
+      title: "Supprimer ce document ?",
+      description: "Ce devis ou cette facture sera définitivement retiré de l’historique de facturation.",
+      confirmLabel: "Supprimer",
+      tone: "danger",
+    });
+    if (!confirmed) return;
 
     try {
       const { error } = await supabase.from("invoices").delete().eq("id", id);
@@ -177,8 +185,9 @@ export default function InvoiceManagerClient({
 
       setInvoices((prev) => prev.filter((i) => i.id !== id));
       router.refresh();
-    } catch (err: any) {
-      alert(`Erreur : ${err?.message || "Action impossible"}`);
+      toast.info("Document de facturation supprimé.");
+    } catch (error: unknown) {
+      toast.error(`Erreur : ${getErrorMessage(error)}`);
     }
   };
 
@@ -186,8 +195,8 @@ export default function InvoiceManagerClient({
     <div className="space-y-8 pb-10">
 
       {/* 1. KPIs Financiers */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+      <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:gap-5 lg:grid-cols-4">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">CA Facturé Global</p>
             <p className="text-2xl font-bold text-[#081e2c] mt-1">
@@ -199,7 +208,7 @@ export default function InvoiceManagerClient({
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Encaissé (Payé)</p>
             <p className="text-2xl font-bold text-emerald-600 mt-1">
@@ -211,7 +220,7 @@ export default function InvoiceManagerClient({
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Devis en attente</p>
             <p className="text-2xl font-bold text-[#c5a059] mt-1">{stats.pendingCount}</p>
@@ -221,7 +230,7 @@ export default function InvoiceManagerClient({
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-[#e7edf3] shadow-sm flex items-center justify-between">
+        <div className="pf-card flex items-center justify-between rounded-2xl border border-[#e7edf3] bg-white p-4 shadow-sm sm:p-5">
           <div>
             <p className="text-xs font-bold text-[#758396] uppercase tracking-wider">Entreprises Clientes</p>
             <p className="text-2xl font-bold text-[#087f71] mt-1">{entreprisesList.length}</p>
@@ -236,7 +245,7 @@ export default function InvoiceManagerClient({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         
         {/* Formulaire d'Émission de Devis */}
-        <div className="lg:col-span-1 bg-white p-6 rounded-2xl border border-[#e7edf3] shadow-sm sticky top-28">
+        <div className="rounded-2xl border border-[#e7edf3] bg-white p-5 shadow-sm sm:p-6 lg:sticky lg:top-28 lg:col-span-1">
           <div className="flex items-center gap-2 mb-6 text-[#081e2c]">
             <Plus size={20} className="text-[#087f71]" />
             <h2 className="text-lg font-bold">Émettre un devis / facture</h2>
@@ -311,9 +320,10 @@ export default function InvoiceManagerClient({
                 onChange={(e) => setStatus(e.target.value)}
                 className="w-full bg-[#f4f6fb] border border-[#e7edf3] rounded-xl px-4 py-2.5 text-sm text-[#081e2c] focus:outline-none focus:border-[#087f71]"
               >
-                <option value="devis_envoye">Devis envoyé</option>
-                <option value="a_payer">À payer</option>
-                <option value="paye">Déjà payé</option>
+              
+                <option value={INVOICE_STATUS.DEVIS_ENVOYE}>Devis envoyé</option>
+                <option value={INVOICE_STATUS.A_PAYER}>À payer</option>
+                <option value={INVOICE_STATUS.PAYE}>Déjà payé</option>
               </select>
             </div>
 
@@ -368,12 +378,12 @@ export default function InvoiceManagerClient({
               />
             </div>
 
-            <div className="flex items-center gap-1.5 self-end sm:self-auto">
+            <div className="flex max-w-full flex-wrap items-center gap-1.5 self-end sm:self-auto">
              {[
                 { id: "all", label: "Tous" },
-                { id: "devis_envoye", label: "Envoyés" },
-                { id: "a_payer", label: "À payer" },
-                { id: "paye", label: "Payés" },
+                { id: INVOICE_STATUS.DEVIS_ENVOYE, label: "Envoyés" },
+                { id: INVOICE_STATUS.A_PAYER, label: "À payer" },
+                { id: INVOICE_STATUS.PAYE, label: "Payés" },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -390,16 +400,88 @@ export default function InvoiceManagerClient({
             </div>
           </div>
 
-          {/* Table des Factures / Devis */}
-          <div className="bg-white rounded-2xl border border-[#e7edf3] shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[#f4f6fb] text-[#758396] uppercase text-[10px] font-bold tracking-wider border-b border-[#e7edf3]">
+          {/* Factures / Devis : cartes sur mobile, tableau scrollable sur desktop */}
+          <div className="overflow-hidden rounded-2xl border border-[#e7edf3] bg-white shadow-sm">
+            {/* Vue mobile : cartes empilées */}
+            <div className="divide-y divide-[#e7edf3] md:hidden">
+              {filteredInvoices.length === 0 ? (
+                <p className="px-5 py-10 text-center text-sm text-[#758396]">
+                  Aucun devis ou facture émis pour le moment.
+                </p>
+              ) : (
+                filteredInvoices.map((inv) => {
+                  const isPaid = inv.status === INVOICE_STATUS.PAYE;
+                  return (
+                    <article key={inv.id} className="space-y-3 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-bold text-[#081e2c]">{inv.title || "Prestation PathForge"}</p>
+                          <p className="mt-0.5 text-xs text-[#758396]">
+                            Client : {inv.entreprise ? `${inv.entreprise.first_name} ${inv.entreprise.last_name}` : "Entreprise"}
+                          </p>
+                        </div>
+                        <span className="shrink-0 font-bold text-[#081e2c]">
+                          {Number(inv.amount).toLocaleString("fr-FR")} €
+                        </span>
+                      </div>
+
+                      <div>
+                        {inv.status === INVOICE_STATUS.PAYE ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700">
+                            <CheckCircle2 size={12} /> Payé
+                          </span>
+                        ) : inv.status === INVOICE_STATUS.A_PAYER ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-1 text-xs font-bold text-blue-700">
+                            <Clock size={12} /> À payer
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-orange-700">
+                            <Clock size={12} /> Devis envoyé
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {inv.file_url && (
+                          <a
+                            href={inv.file_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#e7edf3] px-3 text-xs font-bold text-[#758396] active:scale-[0.97]"
+                          >
+                            <ExternalLink size={14} /> PDF
+                          </a>
+                        )}
+                        {!isPaid && (
+                          <button
+                            onClick={() => handleStatusChange(inv.id, INVOICE_STATUS.PAYE)}
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-[0.97]"
+                          >
+                            Encaissé
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleDeleteInvoice(inv.id)}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-red-100 bg-red-50 px-3 text-xs font-bold text-red-600 active:scale-[0.97]"
+                        >
+                          <Trash2 size={14} /> Supprimer
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Vue desktop : tableau scrollable */}
+            <div className="pf-scroll hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[720px] text-left text-sm">
+                <thead className="sticky top-0 z-10 border-b border-[#e7edf3] bg-[#f4f6fb] text-[10px] font-bold uppercase tracking-wider text-[#758396]">
                   <tr>
-                    <th className="px-6 py-4">Prestation & Client</th>
-                    <th className="px-6 py-4">Montant</th>
-                    <th className="px-6 py-4">Statut</th>
-                    <th className="px-6 py-4 text-right">Actions</th>
+                    <th className="whitespace-nowrap px-6 py-4">Prestation & Client</th>
+                    <th className="whitespace-nowrap px-6 py-4">Montant</th>
+                    <th className="whitespace-nowrap px-6 py-4">Statut</th>
+                    <th className="whitespace-nowrap px-6 py-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e7edf3]">
@@ -411,7 +493,7 @@ export default function InvoiceManagerClient({
                     </tr>
                   ) : (
                     filteredInvoices.map((inv) => {
-                      const isPaid = inv.status === "paye";
+                      const isPaid = inv.status === INVOICE_STATUS.PAYE;
 
                       return (
                         <tr key={inv.id} className="hover:bg-[#f4f6fb]/60 transition-colors">
@@ -427,11 +509,11 @@ export default function InvoiceManagerClient({
                           </td>
 
                           <td className="px-6 py-4">
-                            {inv.status === "paye" ? (
+                            {inv.status === INVOICE_STATUS.PAYE ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
                                 <CheckCircle2 size={12} /> Payé
                               </span>
-                            ) : inv.status === "a_payer" ? (
+                            ) : inv.status === INVOICE_STATUS.A_PAYER ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-700">
                                 <Clock size={12} /> À payer
                               </span>
@@ -458,7 +540,7 @@ export default function InvoiceManagerClient({
 
                               {!isPaid && (
                                 <button
-                                  onClick={() => handleStatusChange(inv.id, "paye")}
+                                  onClick={() => handleStatusChange(inv.id, INVOICE_STATUS.PAYE)}
                                   className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm"
                                   title="Marquer comme payé"
                                 >
